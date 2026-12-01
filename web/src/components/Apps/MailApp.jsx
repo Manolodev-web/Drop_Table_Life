@@ -1,40 +1,43 @@
 import { useState, useEffect } from 'preact/hooks';
 import { chatDirector } from '../../tutor/chatDirector.js';
+import {
+  MISIONES_ACTO2,
+  MISIONES_ACTO3,
+  cargarEstadoBanco,
+  seleccionarMisionBanco,
+} from '../../tutor/bancoState.js';
 
-const MOCK_MISSION = {
-  id: 'm1_saldos_negativos',
-  remitente: 'Dirección de Riesgos',
-  titulo: 'Saldos en rojo en La Paz',
-  correo:
-    'Necesitamos un reporte urgente de todos los clientes con saldo negativo en la sucursal de La Paz, ordenados de menor a mayor saldo. Usa JOIN con la tabla de sucursales.',
-  consulta_esperada:
-    "SELECT c.nombre, c.saldo FROM clientes c JOIN sucursales s ON c.sucursal_id = s.id WHERE c.saldo < 0 AND s.ciudad = 'La Paz' ORDER BY c.saldo ASC",
-  sla_segundos: 120,
-};
-
-export default function MailApp({ scenario = 1 }) {
+export default function MailApp({ scenario = 1, onGoToNivel3 }) {
   const [correos, setCorreos] = useState(() => chatDirector.getEstado().correos);
   const [selId, setSelId] = useState(() => chatDirector.getEstado().correos[0]?.id || null);
+  const [estadoBanco, setEstadoBanco] = useState(cargarEstadoBanco);
+
+  const misionesVisibles = scenario === 2 ? MISIONES_ACTO2 : [...MISIONES_ACTO3, ...MISIONES_ACTO2];
+  const [misionSelId, setMisionSelId] = useState(() => misionesVisibles[0]?.id || 'm1_saldos_negativos');
 
   useEffect(() => {
-    if (scenario >= 2) {
-      window.dispatchEvent(new CustomEvent('nexus:mision-iniciada', { detail: { id: MOCK_MISSION.id } }));
-      return;
-    }
+    setMisionSelId(scenario === 3 ? (MISIONES_ACTO3[0]?.id || 'm5_creditos_vencidos') : (MISIONES_ACTO2[0]?.id || 'm1_saldos_negativos'));
+  }, [scenario]);
+
+  useEffect(() => {
+    const onBanco = (e) => setEstadoBanco(e.detail || cargarEstadoBanco());
     const onUpd = (e) => {
       const list = e.detail?.correos || chatDirector.getEstado().correos;
       setCorreos(list);
       setSelId((prev) => prev || list[0]?.id || null);
     };
+    window.addEventListener('nexus:banco-state-update', onBanco);
     window.addEventListener('nexus:chat-director-update', onUpd);
-    return () => window.removeEventListener('nexus:chat-director-update', onUpd);
-  }, [scenario]);
+    return () => {
+      window.removeEventListener('nexus:banco-state-update', onBanco);
+      window.removeEventListener('nexus:chat-director-update', onUpd);
+    };
+  }, []);
 
   if (scenario === 1) {
     const activo = correos.find((c) => c.id === selId) || correos[0];
     return (
       <div class="h-full flex text-neutral-800 text-xs bg-white/60">
-        {/* Bandeja Recibidos (estilo Mail macOS / captura 3) */}
         <div class="w-56 border-r border-black/10 bg-black/[0.03] flex flex-col shrink-0">
           <div class="px-3 py-2.5 border-b border-black/10 flex items-center justify-between">
             <span class="font-semibold text-neutral-900">Recibidos</span>
@@ -69,7 +72,6 @@ export default function MailApp({ scenario = 1 }) {
           </div>
         </div>
 
-        {/* Lectura del correo */}
         <div class="flex-1 p-5 overflow-y-auto flex flex-col gap-4">
           {activo ? (
             <>
@@ -108,37 +110,169 @@ export default function MailApp({ scenario = 1 }) {
     );
   }
 
-  // Nivel 2 / 3 (Banco Nexus)
-  const handleResolver = () => {
-    window.dispatchEvent(new CustomEvent('nexus:mision-resuelta', { detail: { id: MOCK_MISSION.id, puntos: 100, pasos: 3 } }));
-    window.dispatchEvent(new CustomEvent('nexus:logro', { detail: { id: 'primer_join', nombre: 'Primer JOIN' } }));
+  // ===================== CAPÍTULO 2 & 3: BANDEJA CORPORATIVA REAL =====================
+  const resueltas = estadoBanco.misionesResueltas || {};
+  const hechasActo2 = MISIONES_ACTO2.filter((m) => resueltas[m.id]).length;
+  const todoActo2Completo = hechasActo2 >= MISIONES_ACTO2.length;
+  const mActiva = misionesVisibles.find((m) => m.id === misionSelId) || misionesVisibles[0];
+  const infoResuelta = mActiva ? resueltas[mActiva.id] : null;
+
+  const abrirEnTerminal = (mision) => {
+    window.fx?.play?.('tecla');
+    seleccionarMisionBanco(mision.id);
+    window.dispatchEvent(new CustomEvent('nexus:open-app', { detail: { appId: 'sql' } }));
   };
 
   return (
-    <div class="p-4 h-full flex flex-col">
-      <div class="flex items-center gap-3 mb-4 pb-4 border-b border-nexus-border">
-        <div class="w-10 h-10 rounded-full bg-red-500/20 text-red-400 flex items-center justify-center font-bold">DR</div>
-        <div>
-          <h3 class="font-semibold text-white">{MOCK_MISSION.titulo}</h3>
-          <p class="text-xs text-nexus-muted">De: {MOCK_MISSION.remitente} • Hace 5 min</p>
+    <div class="h-full flex text-xs text-slate-200 bg-slate-950/40">
+      {/* Lista de misiones corporativas */}
+      <div class="w-60 border-r border-white/10 bg-slate-900/60 flex flex-col shrink-0">
+        <div class="px-3 py-2.5 border-b border-white/10 flex items-center justify-between">
+          <span class="font-semibold text-white">
+            {scenario === 2 ? 'Misiones · Banco Nexus' : 'Guardia Nocturna'}
+          </span>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300">
+            {scenario === 2 ? `${hechasActo2}/${MISIONES_ACTO2.length}` : 'Cap. 3'}
+          </span>
         </div>
-        <span class="ml-auto text-xs bg-red-500/20 text-red-400 px-2 py-1 rounded font-mono">
-          SLA: {MOCK_MISSION.sla_segundos}s
-        </span>
+
+        <div class="flex-1 overflow-y-auto divide-y divide-white/5">
+          {misionesVisibles.map((m) => {
+            const done = Boolean(resueltas[m.id]);
+            const isSel = m.id === mActiva?.id;
+            const esUrgente = m.acto === 3;
+            return (
+              <button
+                key={m.id}
+                onClick={() => {
+                  window.fx?.play?.('tecla');
+                  setMisionSelId(m.id);
+                }}
+                class={`w-full text-left px-3 py-2.5 transition-colors ${
+                  isSel ? 'bg-blue-600/25 border-l-2 border-blue-400' : 'hover:bg-white/5'
+                }`}
+              >
+                <div class="flex items-center justify-between gap-1">
+                  <span class="font-semibold text-white truncate flex items-center gap-1.5">
+                    {done ? (
+                      <span class="text-emerald-400">✓</span>
+                    ) : esUrgente ? (
+                      <span class="w-2 h-2 rounded-full bg-red-500 animate-pulse shrink-0" />
+                    ) : (
+                      <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                    )}
+                    {m.remitente}
+                  </span>
+                  <span class="text-[10px] font-mono text-slate-400 shrink-0">{m.sla_segundos}s</span>
+                </div>
+                <p class="text-[11px] font-medium text-slate-200 truncate mt-0.5">{m.titulo}</p>
+                <div class="flex items-center gap-1.5 mt-1">
+                  <span class="text-[9px] font-mono px-1.5 py-0.2 rounded bg-white/10 text-slate-300">
+                    {m.tema}
+                  </span>
+                  {m.tipo === 'rl' && (
+                    <span class="text-[9px] font-mono px-1.5 py-0.2 rounded bg-violet-500/20 text-violet-300">
+                      ⚡ Duelo RL
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {scenario === 2 && todoActo2Completo && onGoToNivel3 && (
+          <div class="p-2.5 border-t border-white/10 bg-emerald-500/10">
+            <p class="text-[10px] text-emerald-300 font-semibold mb-1.5">
+              ✅ ¡Todas las misiones de pasantía aprobadas!
+            </p>
+            <button
+              onClick={() => {
+                window.fx?.play?.('exito');
+                onGoToNivel3();
+              }}
+              class="w-full py-1.5 px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[11px] shadow-md transition-colors"
+            >
+              🚨 Pasar a Cap. 3: Guardia Nocturna →
+            </button>
+          </div>
+        )}
       </div>
 
-      <div class="flex-1 bg-nexus-panel rounded-lg p-4 text-sm text-nexus-text leading-relaxed border border-nexus-border">
-        {MOCK_MISSION.correo}
-        <div class="mt-4 p-3 bg-black/30 rounded border border-nexus-border font-mono text-xs text-nexus-accent">
-          Objetivo: {MOCK_MISSION.consulta_esperada}
-        </div>
-      </div>
+      {/* Detalle del correo seleccionado */}
+      <div class="flex-1 p-5 overflow-y-auto flex flex-col gap-4">
+        {mActiva ? (
+          <>
+            <div class="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class={`text-[10px] font-mono px-2 py-0.5 rounded-full font-semibold ${
+                    mActiva.acto === 3
+                      ? 'bg-red-500/20 text-red-300 border border-red-500/40'
+                      : 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
+                  }`}>
+                    {mActiva.acto === 3 ? 'INCIDENTE CRÍTICO' : `MISIÓN ACTO 2 · NIVEL ${mActiva.dificultad}`}
+                  </span>
+                  <span class="text-[10px] font-mono text-slate-400">{mActiva.tema}</span>
+                </div>
+                <h2 class="text-base font-bold text-white mt-1.5">{mActiva.titulo}</h2>
+                <p class="text-[11px] text-slate-400 mt-0.5">De: <strong class="text-slate-200">{mActiva.remitente}</strong></p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-red-500/15 border border-red-500/30 text-red-300 font-mono text-xs shrink-0">
+                ⏱ SLA: {mActiva.sla_segundos}s
+              </span>
+            </div>
 
-      <div class="mt-4 flex justify-end gap-2">
-        <button class="px-4 py-2 rounded bg-nexus-border hover:bg-nexus-border/80 text-sm transition-colors">Archivar</button>
-        <button onClick={handleResolver} class="px-4 py-2 rounded bg-nexus-accent hover:bg-blue-600 text-white text-sm font-medium transition-colors shadow-lg shadow-blue-900/20">
-          Marcar como Resuelta (Demo)
-        </button>
+            <div class="p-4 rounded-xl bg-slate-900/70 border border-white/10 text-sm text-slate-100 leading-relaxed">
+              {mActiva.correo}
+            </div>
+
+            {mActiva.tipo === 'rl' && (
+              <div class="p-3 rounded-xl bg-violet-500/10 border border-violet-400/30 text-violet-200 text-xs flex items-center justify-between gap-3">
+                <div>
+                  <p class="font-semibold text-violet-100">⚡ Duelo RL en Tiempo Real</p>
+                  <p class="text-[11px] text-violet-200/80 mt-0.5">
+                    Al abrir la Terminal SQL, un agente tabular real (Q-Learning o SARSA) empezará a entrenar desde Q=0 sobre esta misma consulta. ¡Resuélvela antes que el agente y dentro del SLA!
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {infoResuelta && (
+              <div class="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 text-xs flex items-center justify-between">
+                <div>
+                  <p class="font-bold text-emerald-300">✅ Misión resuelta y verificada en sql.js</p>
+                  <p class="text-[11px] mt-0.5">
+                    Puntos: <strong>+{infoResuelta.puntos}</strong> · Tiempo: <strong>{infoResuelta.tiempoUsado}s</strong>
+                    {infoResuelta.ganoAlAgente ? ' · 🏆 Venciste al Agente RL' : ''}
+                  </p>
+                </div>
+                {mActiva.logro?.nombre && (
+                  <span class="px-2 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-semibold">
+                    🏅 {mActiva.logro.nombre}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div class="mt-auto pt-3 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
+              <button
+                onClick={() => window.dispatchEvent(new CustomEvent('nexus:open-app', { detail: { appId: 'er' } }))}
+                class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10 text-xs font-medium transition-colors"
+              >
+                🗄️ Ver Esquema E-R del Banco
+              </button>
+              <button
+                onClick={() => abrirEnTerminal(mActiva)}
+                class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-lg shadow-blue-900/30 transition-colors"
+              >
+                {infoResuelta ? 'Reabrir en Terminal SQL →' : '▶ Aceptar y abrir en Terminal SQL →'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <p class="text-slate-400">Selecciona una misión de la bandeja.</p>
+        )}
       </div>
     </div>
   );

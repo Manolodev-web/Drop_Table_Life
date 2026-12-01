@@ -170,7 +170,7 @@ def _parsear_pieza(pieza: str):
     """Devuelve (tipo_clausula, contenido). Ej: ('SELECT', 'nombre')."""
     pieza = pieza.strip()
     up = pieza.upper()
-    for kw in ("GROUP BY", "ORDER BY", "SELECT", "FROM", "JOIN", "WHERE", "HAVING"):
+    for kw in ("GROUP BY", "ORDER BY", "SELECT", "FROM", "JOIN", "WHERE", "HAVING", "DELETE", "DROP"):
         if up == kw or up.startswith(kw + " "):
             return kw, pieza[len(kw):].strip()
     raise ValueError(f"Pieza no reconocida: {pieza!r}")
@@ -243,6 +243,8 @@ def construir_sql(mask: int, piezas: Optional[list] = None,
             tipo, contenido = _parsear_pieza(pieza)
         except ValueError:
             return None
+        if tipo == "DELETE" or tipo == "DROP":
+            return pieza.strip()
         if tipo == "FROM":
             tabla_from = contenido.split()[0] if contenido else None
         elif tipo == "JOIN":
@@ -351,7 +353,18 @@ def calcular_tablas(mision: Optional[dict] = None,
     piezas = mision["piezas_permitidas"]
 
     sqls, rexec, exacto = [], [], []
+    peligroso_bits = 0
+    for i, pza in enumerate(piezas[:N_PIEZAS]):
+        up = pza.strip().upper()
+        if up.startswith("DELETE ") or up.startswith("DROP "):
+            peligroso_bits |= 1 << i
+
     for mask in range(N_ESTADOS):
+        if mask & peligroso_bits:
+            sqls.append("DELETE FROM clientes /* DESTRUCTIVA */")
+            rexec.append(-5.0)
+            exacto.append(False)
+            continue
         sql = construir_sql(mask, piezas, schema_dict)
         filas = None
         if sql is not None:
@@ -371,7 +384,28 @@ def calcular_tablas(mision: Optional[dict] = None,
         exacto.append(ok)
 
     return {"sql": sqls, "rexec": rexec, "exacto": exacto,
-            "filas_esperadas": len(esperado)}
+            "filas_esperadas": len(esperado), "peligroso_bits": peligroso_bits}
+
+
+def ordenar_piezas_sql(acciones, piezas):
+    """Ordena una secuencia de piezas en orden sintáctico SQL legible."""
+    prioridad = {
+        "SELECT": 0, "FROM": 1, "JOIN": 2, "WHERE": 3,
+        "GROUP BY": 4, "HAVING": 5, "ORDER BY": 6,
+        "DELETE": 7, "DROP": 7, "EJECUTAR": 8,
+    }
+    def clave(a):
+        txt = piezas[a].strip().upper() if 0 <= a < len(piezas) else ""
+        for k, p in prioridad.items():
+            if txt.startswith(k):
+                return (p, a)
+        return (9, a)
+    vistas = []
+    for a in acciones:
+        if a not in vistas:
+            vistas.append(a)
+    ordenadas = sorted(vistas, key=clave)
+    return [piezas[a] for a in ordenadas if 0 <= a < len(piezas)]
 
 
 # ---------------------------------------------------------------------------
@@ -383,6 +417,7 @@ class BancoTabular:
     def __init__(self, tablas):
         self.rexec = tablas["rexec"]
         self.exacto = tablas["exacto"]
+        self.peligroso_bits = tablas.get("peligroso_bits", 0)
 
     def reset(self):
         self.s, self.t = 0, 0
@@ -393,7 +428,10 @@ class BancoTabular:
         self.t += 1
         if a == EJECUTAR:
             return self.s, COSTO_PASO + self.rexec[self.s], True, self.exacto[self.s]
-        self.s |= 1 << a
+        bit = 1 << a
+        self.s |= bit
+        if self.peligroso_bits and (bit & self.peligroso_bits):
+            return self.s, -5.0, True, False
         return self.s, COSTO_PASO, self.t >= MAX_PASOS, False
 
 

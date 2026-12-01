@@ -141,11 +141,10 @@ function pushChatReaction(bloque, reaccion) {
   } catch { /* ignore */ }
 }
 
-function crearVariantesAleatorias(bloques) {
+function crearVariantesIniciales(bloques) {
   const mapa = {};
   for (const b of bloques) {
-    const total = b.variantes?.length || 1;
-    mapa[b.id] = Math.floor(Math.random() * total);
+    mapa[b.id] = 0;
   }
   return mapa;
 }
@@ -393,8 +392,8 @@ export default function AcademyApp({ scenario = 1, activo = true, onGoToNivel2 }
   const prevPctRef = useRef(0);
   const isLight = scenario === 1;
 
-  const [bdIdx, setBdIdx] = useState(() => Math.floor(Math.random() * basesDatos.length));
-  const [variantesPorBloque, setVariantesPorBloque] = useState(() => crearVariantesAleatorias(basesDatos[0].bloques));
+  const [bdIdx, setBdIdx] = useState(0);
+  const [variantesPorBloque, setVariantesPorBloque] = useState(() => crearVariantesIniciales(basesDatos[0].bloques));
   const [variantesResueltas, setVariantesResueltas] = useState(() => new Set());
   const [dbReady, setDbReady] = useState(false);
   const [explainerOpen, setExplainerOpen] = useState(false);
@@ -422,14 +421,9 @@ export default function AcademyApp({ scenario = 1, activo = true, onGoToNivel2 }
   const [xp, setXp] = useState(() => tutorRef.current.estado.xp);
   const [insignias, setInsignias] = useState(() => tutorRef.current.estado.insignias || []);
   const [racha, setRacha] = useState(0);
-  const [guiaPaso, setGuiaPaso] = useState(() => {
-    try {
-      return localStorage.getItem('campusos_guia_vista') === '1' ? 0 : 1;
-    } catch { return 1; }
-  });
+  const [guiaPaso, setGuiaPaso] = useState(1);
   const cerrarGuia = () => {
     setGuiaPaso(0);
-    try { localStorage.setItem('campusos_guia_vista', '1'); } catch { /* ignore */ }
   };
   const [escudoActivo, setEscudoActivo] = useState(false);
   const [tiempoMuertoDisp, setTiempoMuertoDisp] = useState(false);
@@ -596,7 +590,7 @@ export default function AcademyApp({ scenario = 1, activo = true, onGoToNivel2 }
     const nuevaBd = basesDatos[idxValido];
     const primeraTabla = nuevaBd.esquema_er.tablas[0]?.nombre || '';
     setBdIdx(idxValido);
-    setVariantesPorBloque(crearVariantesAleatorias(nuevaBd.bloques));
+    setVariantesPorBloque(crearVariantesIniciales(nuevaBd.bloques));
     setVariantesResueltas(new Set());
     setQuizSel(null);
     setQuizOk(false);
@@ -900,9 +894,16 @@ export default function AcademyApp({ scenario = 1, activo = true, onGoToNivel2 }
           <button
             onClick={nuevoCaso}
             class={`px-2 py-1 rounded text-[11px] font-medium border ${isLight ? 'bg-indigo-100 hover:bg-indigo-200 text-indigo-800 border-indigo-400/60' : 'bg-indigo-500/25 hover:bg-indigo-500/40 text-indigo-200 border-indigo-400/30'}`}
-            title="Cambia a otra base de datos y genera nuevas variantes"
+            title="Cambia a otra base de datos y reinicia desde el Ejercicio 1"
           >
             🔄 Nuevo caso
+          </button>
+          <button
+            onClick={() => { window.fx?.play?.('tecla'); setGuiaPaso(1); }}
+            class={`px-2 py-1 rounded text-[11px] font-medium border ${isLight ? 'bg-sky-100 hover:bg-sky-200 text-sky-800 border-sky-300' : 'bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border-sky-400/30'}`}
+            title="Mostrar guía interactiva de dónde está cada herramienta"
+          >
+            🧭 Guía
           </button>
           <span class={`px-2 py-0.5 rounded font-mono border ${isLight ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-amber-500/20 text-amber-300 border-amber-400/30'}`}>
             {completados.length}/{bloques.length} · {xpTotalMostrado} XP

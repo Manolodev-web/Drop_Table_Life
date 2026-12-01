@@ -460,6 +460,22 @@ export default function App() {
     if (activeWindow === appId) setActiveWindow(null);
   };
 
+  const cambiarEscenario = (nuevo) => {
+    setScenario(nuevo);
+    setMinimizedWindows(new Set());
+    if (nuevo === 1) {
+      setOpenWindows(['academy']);
+      setActiveWindow('academy');
+    } else if (nuevo === 2) {
+      setOpenWindows(['mail']);
+      setActiveWindow('mail');
+    } else {
+      setOpenWindows(['github']);
+      setActiveWindow('github');
+    }
+    window.dispatchEvent(new CustomEvent('nexus:acto-cambio', { detail: { numero: nuevo } }));
+  };
+
   const renderWindow = (appId) => {
     const isActive = activeWindow === appId;
     const isMinimized = minimizedWindows.has(appId);
@@ -467,7 +483,7 @@ export default function App() {
 
     const commonProps = {
       appId,
-      title: TITLES[appId] || appId,
+      title: appId === 'er' && scenario >= 2 ? 'Visor E-R Banco Nexus' : (TITLES[appId] || appId),
       isActive,
       zIndex: z,
       scenario,
@@ -482,7 +498,9 @@ export default function App() {
       case 'mail':
         return (
           <div style={wrapperStyle}>
-            <Window {...commonProps} defaultSize={{ w: 660, h: 460 }}><MailApp scenario={scenario} /></Window>
+            <Window {...commonProps} defaultSize={{ w: 720, h: 480 }}>
+              <MailApp scenario={scenario} onGoToNivel3={() => cambiarEscenario(3)} />
+            </Window>
           </div>
         );
       case 'chat':
@@ -496,13 +514,17 @@ export default function App() {
       case 'er':
         return (
           <div style={wrapperStyle}>
-            <Window {...commonProps} defaultSize={{ w: 680, h: 480 }}><ErViewerApp /></Window>
+            <Window {...commonProps} defaultSize={{ w: 680, h: 480 }}>
+              <ErViewerApp scenario={scenario} />
+            </Window>
           </div>
         );
       case 'sql':
         return (
           <div style={wrapperStyle}>
-            <Window {...commonProps} defaultSize={{ w: 760, h: 520 }}><SqlTerminalApp /></Window>
+            <Window {...commonProps} defaultSize={{ w: 840, h: 560 }}>
+              <SqlTerminalApp scenario={scenario} onGoToNivel3={() => cambiarEscenario(3)} />
+            </Window>
           </div>
         );
       case 'academy':
@@ -528,7 +550,7 @@ export default function App() {
       case 'rl':
         return (
           <div style={wrapperStyle}>
-            <Window {...commonProps} defaultSize={{ w: 760, h: 520 }}>
+            <Window {...commonProps} defaultSize={{ w: 820, h: 560 }}>
               <RlPanelApp scenario={scenario} />
             </Window>
           </div>
@@ -542,7 +564,9 @@ export default function App() {
       case 'github':
         return (
           <div style={wrapperStyle}>
-            <Window {...commonProps} defaultSize={{ w: 700, h: 520 }}><GitHubApp /></Window>
+            <Window {...commonProps} defaultSize={{ w: 820, h: 560 }}>
+              <GitHubApp scenario={scenario} />
+            </Window>
           </div>
         );
       case 'secret_file':
@@ -659,9 +683,10 @@ export default function App() {
               scenario={scenario}
               onUnlock={() => {
                 setIsLocked(false);
-                if (scenario === 1 && openWindows.length === 0) {
-                  setOpenWindows(['academy']);
-                  setActiveWindow('academy');
+                if (openWindows.length === 0) {
+                  const appInicial = scenario === 1 ? 'academy' : scenario === 2 ? 'mail' : 'github';
+                  setOpenWindows([appInicial]);
+                  setActiveWindow(appInicial);
                 }
               }}
             />
@@ -669,6 +694,7 @@ export default function App() {
             <div class={`relative w-full h-full overflow-hidden select-none ${isLight ? 'text-neutral-900' : 'text-white/90'}`}>
               <TopBar
                 scenario={scenario}
+                onChangeScenario={cambiarEscenario}
                 onVolverMesa={volverALaMesa}
                 onLock={() => setIsLocked(true)}
                 onCloseActive={() => activeWindow && closeWindow(activeWindow)}

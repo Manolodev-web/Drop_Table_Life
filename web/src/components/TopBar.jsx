@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'preact/hooks';
 import { STORY, getActo, getActoActual, setActoActual } from './story';
+import { cargarEstadoBanco, getObjetivoActual } from '../tutor/bancoState.js';
 import nivel1 from '../../../content/nivel1.json';
 
 function getMenus(scenario) {
@@ -44,12 +45,13 @@ function getInitialCampusEsquema() {
   };
 }
 
-export default function TopBar({ scenario = 1, onVolverMesa, onLock, onCloseActive }) {
+export default function TopBar({ scenario = 1, onChangeScenario, onVolverMesa, onLock, onCloseActive }) {
   const [clockText, setClockText] = useState('');
   const [muted, setMuted] = useState(() => Boolean(window.fx?.estado?.().silenciado));
   const [openMenu, setOpenMenu] = useState(null);
   const [acto, setActoState] = useState(getActoActual());
   const [campusEsquema, setCampusEsquema] = useState(getInitialCampusEsquema);
+  const [estadoBanco, setEstadoBanco] = useState(cargarEstadoBanco);
 
   const isLight = scenario === 1;
 
@@ -82,19 +84,24 @@ export default function TopBar({ scenario = 1, onVolverMesa, onLock, onCloseActi
       }
     };
     const onFxSilencio = (e) => setMuted(Boolean(e.detail?.silenciado));
+    const onBanco = (e) => setEstadoBanco(e.detail || cargarEstadoBanco());
     window.addEventListener('nexus:acto-cambio', onActo);
     window.addEventListener('nexus:bd-cambio', onBdCambio);
     window.addEventListener('nexus:fx-silencio', onFxSilencio);
+    window.addEventListener('nexus:banco-state-update', onBanco);
     return () => {
       window.removeEventListener('nexus:acto-cambio', onActo);
       window.removeEventListener('nexus:bd-cambio', onBdCambio);
       window.removeEventListener('nexus:fx-silencio', onFxSilencio);
+      window.removeEventListener('nexus:banco-state-update', onBanco);
     };
   }, []);
 
   const cambiarActo = (n) => {
     setActoActual(n);
+    setActoState(n);
     setOpenMenu(null);
+    onChangeScenario?.(n);
   };
 
   const toggleMute = () => {
@@ -260,35 +267,39 @@ export default function TopBar({ scenario = 1, onVolverMesa, onLock, onCloseActi
         ))}
       </div>
 
-      {/* Derecha: estado */}
-      <div class={`flex items-center gap-1 text-[13px] ${isLight ? 'text-white/95' : 'text-white/85'}`}>
-        {isLight ? (
-          <span class="hidden md:inline px-2 text-white/70 text-[12px]">
-            Aula 204 · {campusEsquema.nombre}
-          </span>
-        ) : (
-          <div class="flex items-center gap-1.5 px-1">
-            <span class="text-white/45 text-[11px] hidden sm:inline">Acto</span>
-            <div class="flex items-center gap-0.5 p-0.5 rounded-[6px] bg-white/[0.09]">
-              {[1, 2, 3].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => cambiarActo(n)}
-                  class={`h-[18px] min-w-[22px] px-1.5 rounded-[4px] text-[11px] font-semibold transition-colors ${
-                    acto === n
-                      ? 'bg-white/[0.24] text-white shadow-[0_0.5px_1px_rgba(0,0,0,0.35)]'
-                      : 'text-white/55 hover:text-white/90'
-                  }`}
-                  title={getActo(n).nombre}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-            <span class="text-white/55 hidden md:inline text-[12px]">{actoInfo.nombre}</span>
+      {/* Derecha: objetivo siempre visible + selector de capítulos */}
+      <div class={`flex items-center gap-1.5 text-[13px] ${isLight ? 'text-white/95' : 'text-white/85'}`}>
+        <span
+          class={`hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium max-w-[300px] truncate ${
+            isLight
+              ? 'bg-black/25 text-white border border-white/20'
+              : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+          }`}
+          title={getObjetivoActual(scenario, estadoBanco)}
+        >
+          🎯 {getObjetivoActual(scenario, estadoBanco)}
+        </span>
+
+        <div class="flex items-center gap-1 px-1">
+          <span class="text-white/60 text-[11px] hidden sm:inline">Cap.</span>
+          <div class="flex items-center gap-0.5 p-0.5 rounded-[6px] bg-white/[0.12]">
+            {[1, 2, 3].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => cambiarActo(n)}
+                class={`h-[18px] min-w-[22px] px-1.5 rounded-[4px] text-[11px] font-semibold transition-colors ${
+                  scenario === n
+                    ? 'bg-white/[0.28] text-white shadow-[0_0.5px_1px_rgba(0,0,0,0.35)]'
+                    : 'text-white/65 hover:text-white'
+                }`}
+                title={n === 1 ? 'Cap. 1: CampusOS (Universidad)' : n === 2 ? 'Cap. 2: Banco Nexus (Pasante)' : 'Cap. 3: Guardia Nocturna (Auditoría RL)'}
+              >
+                {n}
+              </button>
+            ))}
           </div>
-        )}
+        </div>
 
         {/* Wi-Fi */}
         <span class="px-1.5 hidden sm:inline-flex" title="Conectado">

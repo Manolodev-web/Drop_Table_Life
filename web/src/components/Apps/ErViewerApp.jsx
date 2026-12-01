@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'preact/hooks';
 import nivel1Variantes from '../../../../content/nivel1_variantes.json';
+import { ESQUEMA_BANCO_ER } from '../../tutor/bancoState.js';
 
-function getInitialBd() {
+function getInitialBd(scenario) {
+  if (scenario >= 2) return ESQUEMA_BANCO_ER;
   if (typeof window !== 'undefined' && window.__campusOsActiveBd?.esquema_er) {
     return window.__campusOsActiveBd;
   }
@@ -15,12 +17,19 @@ function getInitialBd() {
 }
 
 export default function ErViewerApp({ scenario = 1 }) {
-  const [bdActiva, setBdActiva] = useState(getInitialBd);
+  const [bdActiva, setBdActiva] = useState(() => getInitialBd(scenario));
   const { tablas, relaciones } = bdActiva.esquema_er;
   const [selected, setSelected] = useState(() => tablas[0]?.nombre || '');
   const isLight = scenario === 1;
 
   useEffect(() => {
+    const next = getInitialBd(scenario);
+    setBdActiva(next);
+    setSelected(next.esquema_er.tablas[0]?.nombre || '');
+  }, [scenario]);
+
+  useEffect(() => {
+    if (scenario >= 2) return undefined;
     const onBdCambio = (e) => {
       const detail = e?.detail;
       if (!detail?.esquema_er?.tablas?.length) return;
@@ -40,7 +49,7 @@ export default function ErViewerApp({ scenario = 1 }) {
       setBdActiva((prev) => (prev.bdId === cur.bdId ? prev : cur));
     }
     return () => window.removeEventListener('nexus:bd-cambio', onBdCambio);
-  }, []);
+  }, [scenario]);
 
   const tablaActual = tablas.find((t) => t.nombre === selected) || tablas[0];
   const relacionesActivas = relaciones.filter((r) => r.includes(`${tablaActual?.nombre}.`));

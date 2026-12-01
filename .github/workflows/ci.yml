@@ -35,5 +35,7 @@ jobs:
           cache-dependency-path: web/package.json
       - name: Instalar dependencias web
         run: npm ci
+      - name: Ejecutar pruebas unitarias JS (Tutor UCB1 y RL tabular)
+        run: node ../tests/test_js_logic.mjs
       - name: Compilar sitio estático (Vercel)
         run: npm run build

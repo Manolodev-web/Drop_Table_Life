@@ -1,57 +1,78 @@
-# Banco Nexus (`DROP TABLE Life;`)
+# Banco Nexus / CampusOS (`DROP TABLE Life;`)
 
-Juego educativo de SQL ambientado en un banco, donde un agente de **aprendizaje por refuerzo** (Q-learning y SARSA tabulares) aprende a resolver las mismas misiones que el jugador.
+Juego educativo de SQL ambientado en una universidad (`CampusOS` · Nivel 1) y un banco (`Banco Nexus` · Niveles 2 y 3), donde agentes reales de **aprendizaje por refuerzo** (**Q-Learning** y **SARSA** tabulares) y un **Tutor RL con bandit UCB1** aprenden y compiten sobre el mismo dominio SQL.
 
-## Stack Oficial (Despliegue estático en Vercel Free)
+## Stack Oficial (Despliegue 100 % estático en Vercel Free)
 
-Para garantizar fluidez, bajo peso y compatibilidad 100 % con Vercel gratuito (sin servidores persistentes ni WebSockets):
-- **Escena 3D (entrada atmosférica):** Three.js clásico (≤ 5 MB en assets `.glb` + plan B 2D).
+Diseñado para ejecutarse completamente en el navegador sin servidores persistentes ni WebSockets:
+- **Escena 3D (escritorio atmosférico):** Three.js (`DeskScene.jsx`).
 - **Interfaz 2D (OS simulado):** Vite + Preact + Tailwind CSS.
-- **Motor SQL en navegador:** `sql.js` (SQLite en WebAssembly, sin backend).
-- **Motor RL:** Python 3 en local (`rl/` con Q-learning, SARSA y wrapper `gymnasium.Env`) exportando a `web/data.js` + ejecución en vivo en el navegador (`web/rl.js`).
-- **Prohibido introducir:** Next.js SSR, servidores WebSocket en producción o PyTorch/PGlite en Vercel Serverless.
+- **Motor SQL en navegador:** `sql.js` (SQLite en WebAssembly con validación real por resultado de filas/columnas).
+- **Motor RL offline (Python 3):** `rl/env.py` + `rl/train.py` (Q-Learning, SARSA, evaluación *greedy* periódica $\varepsilon = 0$, IC 95 % sobre 20 semillas, *Cliff Walking* SQL y estudio de ablación), exportando a `web/src/data/rlData.json` (empaquetado por Vite en el build de producción) y `web/data.js`.
+- **Motor RL en vivo (navegador):**
+  - `web/src/tutor/icpcRlEngine.js`: rivales Diego (Q-Learning) y Valeria (SARSA) ejecutando actualizaciones de Bellman reales sobre los MDP SQL de 256 estados.
+  - `web/src/tutor/tutorRL.js`: Tutor adaptativo con política **Multi-Armed Bandit UCB1** y escalera pedagógica de 3 niveles.
+  - `web/src/components/Apps/RlPanelApp.jsx`: panel interactivo con curvas *greedy* + bandas IC 95 %, política ordenada SQL, escenario *Cliff Walking* y tabla de ablación.
 
-## Prototipo de viabilidad (fase 0)
+## Formulación MDP (ver `rl/env.py`)
 
-Un solo escenario: construir esta consulta pieza a pieza.
+- **Estado ($s$):** máscara de 8 bits con las piezas SQL seleccionadas ($2^8 = 256$ estados).
+- **Acciones ($a$):** 8 piezas SQL (cláusulas `SELECT`, `FROM`, `JOIN`, `WHERE`, `GROUP BY`, `ORDER BY`, o cláusulas destructivas como `DELETE`) + acción terminal `EJECUTAR`.
+- **Recompensa ($r$):** `-0.01` por paso; al ejecutar: `+1.0` si el resultado SQL es exacto, parcial según similitud de filas, `-0.5` si es inválida; en el escenario *Cliff Walking*, elegir una cláusula destructiva (`DELETE`/`DROP`) termina el episodio inmediatamente con `-5.0`.
+- **Orden lógico SQL:** `ordenar_piezas_sql()` formatea la política aprendida en el orden canónico `SELECT → FROM → JOIN → WHERE → GROUP BY → HAVING → ORDER BY → EJECUTAR`.
 
-> Clientes de la sucursal La Paz con saldo negativo, ordenados del más endeudado al menos endeudado.
+## Resultados Experimentales (20 semillas, evaluación greedy $\varepsilon = 0$, IC 95 %)
 
-Formulación como MDP (ver `rl/env.py`):
+| Misión | Q-Learning (greedy) | SARSA (greedy) | Azar |
+|---|---|---|---|
+| `m1_saldos_negativos` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 5.04 % |
+| `m2_mayores_ahorradores` | 100.0 % ± 0.0 % (20/20) | 95.0 % ± 9.8 % (19/20) | 1.83 % |
+| `m3_clientes_por_ciudad` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 1.52 % |
+| `m4_total_depositos` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 3.84 % |
+| `m_cliff_delete` *(Cliff Walking, $\varepsilon = 0.15$)* | 100.0 % ± 0.0 % · ret `-0.047 ± 0.086` | 70.0 % ± 20.6 % · ret `-0.356 ± 0.129` | 1.81 % |
 
-- **Estado:** máscara de 8 bits con las piezas de consulta ya elegidas (256 estados).
-- **Acciones:** 8 piezas (`FROM`, `JOIN`, `SELECT nombre`, `SELECT saldo`, `WHERE saldo < 0`, `WHERE ciudad = 'La Paz'`, `ORDER BY ASC/DESC`) + `EJECUTAR`.
-- **Recompensa:** -0.01 por paso; al ejecutar: -0.5 si la consulta es inválida, +1 si el resultado es exacto, parcial según el solapamiento de filas.
+Además, `rl/train.py` genera un estudio de ablación sobre $\alpha \in \{0.1, 0.2, 0.4\}$ y $\gamma \in \{0.85, 0.95\}$ visible en el Panel RL de la app.
 
-### Resultados (20 semillas, 4000 episodios)
-
-| Agente | Éxito |
-|---|---|
-| Aleatorio | 4.9 % |
-| Q-learning | ~95 % (política final correcta en 20/20 semillas) |
-| SARSA | ~95 % (política final correcta en 20/20 semillas) |
-
-## Cómo ejecutarlo
+## Cómo ejecutarlo en local
 
 ```bash
-# 1. Entrenar y exportar datos (solo necesita Python 3 estándar)
+# 1. (Opcional) Re-entrenar los agentes RL en Python y regenerar web/src/data/rlData.json
 python rl/train.py
 
-# 2. Abrir el prototipo: doble clic en web/index.html (no requiere servidor)
+# 2. Instalar dependencias del frontend y levantar Vite en desarrollo
+cd web
+npm install
+npm run dev
+
+# 3. Generar el build estático de producción (web/dist/)
+npm run build
 ```
 
-El prototipo entrena al agente **en vivo en el navegador**, muestra la curva de aprendizaje frente a las de Python, el mapa de valores V(s) de los 256 estados (la ecuación de Bellman propagándose) y reproduce la política aprendida.
+## Pruebas automatizadas (CI)
 
-## Estructura
+```bash
+# Pruebas de contratos, entorno MDP y datos RL (Python)
+pytest -v
 
-```
-rl/        Entorno y entrenamiento (Python)
-web/       Prototipo: index.html, rl.js, data.js (generado)
-missions/  Catálogo de misiones y base de datos (fase 1)
-content/   Lecciones del acto 1 (fase 3)
-docs/      AGENTES.md (reparto de trabajo) y CONTRATOS.md (formatos entre módulos)
+# Pruebas unitarias del Tutor RL (UCB1), validador SQL y motor RL tabular (Node.js >= 20)
+node tests/test_js_logic.mjs
 ```
 
-## Cómo se trabaja
+## Despliegue en Vercel Free (Hobby)
 
-Lee `docs/AGENTES.md` y `docs/CONTRATOS.md` antes de tocar nada.
+Configuración recomendada al importar el repositorio en Vercel:
+- **Framework Preset:** `Vite`
+- **Root Directory:** `web`
+- **Build Command:** `npm run build`
+- **Output Directory:** `dist`
+
+## Estructura del repositorio
+
+```text
+rl/        Entorno MDP (env.py) y entrenamiento con IC 95%, Cliff Walking y ablación (train.py)
+web/       App Vite + Preact + Three.js + sql.js (src/, public/, rl.js, data.js)
+missions/  Catálogo de misiones bancarias y esquema SQL
+content/   Lecciones y 3 variantes de BD del Nivel 1 (nivel1_variantes.json)
+tests/     Pruebas Python (test_contratos.py) y Node JS (test_js_logic.mjs)
+docs/      Guion, contratos y arquitectura
+```

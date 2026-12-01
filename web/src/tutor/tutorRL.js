@@ -380,20 +380,33 @@ export class TutorRL {
     };
   }
 
-  /** Política Bandit simple: recomienda el bloque con menor dominio entre los pendientes o más débil. */
+  /**
+   * Política Bandit UCB1 real sobre los tags SQL:
+   *   score(tag) = (1 - dominio) + c * sqrt(ln(N + 1) / (n_tag + 1))
+   * Maximiza necesidad de aprendizaje (1 - dominio) balanceada con exploración de tags poco practicados.
+   */
+  scoresUCB1(bloques, c = 0.45) {
+    const tags = this.estado.tags || {};
+    const totalVisitas = Object.values(tags).reduce(
+      (acc, t) => acc + (t.aciertos || 0) + (t.errores || 0),
+      1
+    );
+    return bloques.map((b) => {
+      const info = tags[b.clausula_tag] || { dominio: 0.5, aciertos: 0, errores: 0 };
+      const visitas = (info.aciertos || 0) + (info.errores || 0);
+      const necesidad = 1 - (info.dominio ?? 0.5);
+      const exploracion = c * Math.sqrt(Math.log(totalVisitas + 1) / (visitas + 1));
+      const score = +(necesidad + exploracion).toFixed(3);
+      return { bloque: b, tag: b.clausula_tag, dominio: info.dominio ?? 0.5, visitas, score };
+    });
+  }
+
   recomendarBloque(bloques) {
+    if (!bloques?.length) return null;
     const pendientes = bloques.filter((b) => !this.estado.completados.includes(b.id));
-    if (pendientes.length) return pendientes[0];
-    // Si ya completó todos, recomienda repasar el de menor dominio
-    let peor = bloques[0];
-    let minDom = Infinity;
-    for (const b of bloques) {
-      const dom = this.estado.tags[b.clausula_tag]?.dominio ?? 0.5;
-      if (dom < minDom) {
-        minDom = dom;
-        peor = b;
-      }
-    }
-    return peor;
+    const candidatos = pendientes.length ? pendientes : bloques;
+    const evaluados = this.scoresUCB1(candidatos);
+    evaluados.sort((a, b) => b.score - a.score);
+    return evaluados[0].bloque;
   }
 }

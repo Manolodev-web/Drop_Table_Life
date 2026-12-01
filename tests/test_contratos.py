@@ -156,8 +156,81 @@ def test_q_learning_greedy_policy_solves_base_mission():
     """Smoke test determinista de convergencia; no entrena las 20 semillas."""
     tables = rl_env.calcular_tablas()
     params = dict(rl_train.PARAMS, episodios=4000, semillas=1)
-    q, _, _ = rl_train.correr("qlearning", tables, params, seed=0)
+    q, _, _, greedy = rl_train.correr("qlearning", tables, params, seed=0)
+    assert greedy and greedy[-1] >= 0.9, "La evaluación greedy final debe converger"
     actions, success = rl_train.politica_greedy(q, tables)
     assert actions, "La política greedy debe emitir acciones"
     assert actions[-1] == rl_env.EJECUTAR, "La política debe terminar ejecutando"
     assert success, "Q-learning debe resolver la misión base con la semilla de prueba"
+
+
+def test_ordenar_piezas_sql_respeta_orden_canonico():
+    piezas = list(rl_env.MISION.get("piezas_permitidas") or rl_env.PIEZAS) + ["EJECUTAR"]
+    # Acciones en orden desordenado: WHERE antes de FROM y ORDER BY antes de SELECT
+    desorden = [4, 7, 0, 2, 3, rl_env.EJECUTAR]
+    ordenada = rl_env.ordenar_piezas_sql(desorden, piezas)
+    assert ordenada[-1] == "EJECUTAR"
+    idx_sel = next(i for i, p in enumerate(ordenada) if p.startswith("SELECT"))
+    idx_from = next(i for i, p in enumerate(ordenada) if p.startswith("FROM"))
+    idx_where = next(i for i, p in enumerate(ordenada) if p.startswith("WHERE"))
+    idx_order = next(i for i, p in enumerate(ordenada) if p.startswith("ORDER BY"))
+    assert idx_sel < idx_from < idx_where < idx_order
+
+
+def test_cliff_walking_destructive_piece_penalizes_immediately():
+    mision_cliff = rl_train.MISION_CLIFF
+    tablas = rl_env.calcular_tablas(mision_cliff)
+    mask = tablas["peligroso_bits"]
+    assert mask > 0, "La misión Cliff debe tener al menos una pieza destructiva"
+    idx_peligro = (mask & -mask).bit_length() - 1
+    env = rl_env.BancoTabular(tablas)
+    env.reset()
+    _, reward, done, success = env.step(idx_peligro)
+    assert done is True
+    assert success is False
+    assert reward <= -4.9
+
+
+def test_nivel1_variantes_json_contract_and_sql():
+    path = ROOT / "content" / "nivel1_variantes.json"
+    assert path.exists(), "content/nivel1_variantes.json debe existir"
+    data = _load_json(path)
+    bases = data.get("bases_datos")
+    assert isinstance(bases, list) and len(bases) >= 3
+
+    for var in bases:
+        assert {"id", "nombre", "schema_sql", "bloques"} <= var.keys()
+        con = sqlite3.connect(":memory:")
+        try:
+            con.executescript(var["schema_sql"])
+            assert len(var["bloques"]) == 5
+            for b in var["bloques"]:
+                ejercicios = b.get("variantes") or [b]
+                assert len(ejercicios) >= 1
+                for ej in ejercicios:
+                    sql = ej.get("consulta_esperada")
+                    assert sql and sql.strip().upper().startswith("SELECT")
+                    rows = con.execute(sql).fetchall()
+                    assert len(rows) >= 1, f"Consulta sin filas en {var['id']}/{b['id']}"
+        finally:
+            con.close()
+
+
+def test_rl_data_json_bundle_contract():
+    path = ROOT / "web" / "src" / "data" / "rlData.json"
+    assert path.exists(), "web/src/data/rlData.json debe existir (ejecutar python rl/train.py)"
+    data = _load_json(path)
+    assert data.get("version") == 2
+    assert isinstance(data.get("misiones"), list) and len(data["misiones"]) >= 4
+    assert isinstance(data.get("cliff"), dict) and data["cliff"]["mision"].get("id") == "m_cliff_delete"
+    assert isinstance(data.get("ablacion"), list) and len(data["ablacion"]) >= 4
+
+    for m in data["misiones"]:
+        for algo in ("qlearning", "sarsa"):
+            curvas = m["curvas"][algo]
+            pol = m["politica"][algo]
+            assert "exito_greedy" in curvas and "exito_greedy_ic95" in curvas
+            assert "retorno" in curvas and "retorno_ic95" in curvas
+            assert len(curvas["exito_greedy"]) == len(curvas["exito_greedy_ic95"])
+            assert "piezas_ordenadas" in pol and pol["piezas_ordenadas"][-1] == "EJECUTAR"
+

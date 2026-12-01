@@ -126,11 +126,11 @@ const APPS_CAMPUS = [
 
 const APPS_NEXUS = [
   { id: 'mail', label: 'Correo / Misiones', g: 1 },
-  { id: 'chat', label: 'Chat del banco', g: 1 },
   { id: 'sql', label: 'Terminal SQL', g: 1 },
-  { id: 'academy', label: 'Academia SQL', g: 1 },
+  { id: 'er', label: 'Visor E-R Banco', g: 1 },
+  { id: 'chat', label: 'Chat del banco', g: 1 },
   { id: 'notes', label: 'Notas', g: 1 },
-  { id: 'rl', label: 'Panel RL / Auditoría', g: 2 },
+  { id: 'rl', label: 'Laboratorio RL', g: 2 },
   { id: 'github', label: 'GitHub / PRs', g: 2 },
 ];
 

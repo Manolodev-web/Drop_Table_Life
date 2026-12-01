@@ -1,9 +1,24 @@
 // web/src/tutor/icpcRlEngine.js
-// Motor de competencia estilo ICPC con agentes RL reales (Diego = Q-Learning, Valeria = SARSA).
-// Desacoplado de la UI para facilitar escalarlo en el futuro.
+// Motor de competencia estilo ICPC con agentes RL REALES sobre el MDP tabular de 256 estados
+// exportado desde Python (`web/src/data/rlData.json`):
+// - Diego (IA): Q-Learning (off-policy)
+// - Valeria (IA): SARSA (on-policy)
 
-const N_BLOQUES = 5;
+import rlData from '../data/rlData.json';
+
+const N_ESTADOS = 256;
+const N_ACCIONES = 9;
+const EJECUTAR = 8;
+const COSTO_PASO = -0.01;
+const MAX_PASOS = 20;
 const PENALIZACION_ERROR_SEG = 20;
+
+// 5 misiones reales del MDP (las 4 misiones SQL + la misión Cliff con DELETE)
+const MISIONES_MDP = [
+  ...(rlData.misiones || []),
+  ...(rlData.cliff ? [rlData.cliff] : []),
+].slice(0, 5);
+const N_BLOQUES = MISIONES_MDP.length || 5;
 
 function mulberry32(seed) {
   let a = seed | 0;
@@ -16,89 +31,174 @@ function mulberry32(seed) {
 }
 
 /**
- * Mini agente RL tabular (4 estados por bloque, 3 acciones: 0=correcta, 1=distractor, 2=distractor).
- * Usa actualización real de Bellman: Q-Learning (off-policy) o SARSA (on-policy).
+ * Agente RL tabular real sobre el MDP de 256 estados (máscara de 8 bits de piezas SQL).
+ * Entrena en vivo con Q-Learning (off-policy) o SARSA (on-policy) y evalúa su política greedy.
  */
-class AgenteRivalRL {
-  constructor({ id, nombre, algo, alpha, gamma, eps, seed }) {
+class AgenteSqlRL {
+  constructor({ id, nombre, algo, alpha, gamma, eps0, epsMin, decay, episodiosPorTick, seed }) {
     this.id = id;
     this.nombre = nombre;
     this.algo = algo; // 'qlearning' | 'sarsa'
     this.alpha = alpha;
     this.gamma = gamma;
-    this.eps = eps;
+    this.eps0 = eps0;
+    this.epsMin = epsMin;
+    this.decay = decay;
+    this.episodiosPorTick = episodiosPorTick;
     this.rng = mulberry32(seed);
     this.reset();
   }
 
   reset(newSeed) {
     if (newSeed !== undefined) this.rng = mulberry32(newSeed);
-    this.bloqueActual = 0; // 0..4
-    this.estado = 0; // 0..2 pasos por bloque (al llegar a 3 aprueba el bloque)
-    this.Q = Array.from({ length: N_BLOQUES }, () =>
-      Array.from({ length: 3 }, () => [0, 0, 0])
-    );
+    this.bloqueActual = 0;
+    this.episodiosEnBloque = 0;
+    this.Q = new Float64Array(N_ESTADOS * N_ACCIONES);
     this.bloques = Array.from({ length: N_BLOQUES }, () => ({
       resuelto: false,
       errores: 0,
       tiempoSeg: 0,
+      sqlAprendido: null,
     }));
-    this.ultimaAccion = 'Listo para competir';
+    this.ultimaAccion = 'Esperando inicio del duelo';
   }
 
-  _elegir(qFila) {
-    if (this.rng() < this.eps) return Math.floor(this.rng() * 3);
-    let best = 0;
-    for (let i = 1; i < 3; i++) {
-      if (qFila[i] > qFila[best]) best = i;
+  _misionActual() {
+    return MISIONES_MDP[this.bloqueActual] || MISIONES_MDP[0];
+  }
+
+  _eps() {
+    return Math.max(this.epsMin, this.eps0 * Math.pow(this.decay, this.episodiosEnBloque));
+  }
+
+  _elegir(s, eps) {
+    if (this.rng() < eps) return Math.floor(this.rng() * N_ACCIONES);
+    const base = s * N_ACCIONES;
+    let best = -Infinity;
+    let cands = [];
+    for (let a = 0; a < N_ACCIONES; a++) {
+      const v = this.Q[base + a];
+      if (v > best) {
+        best = v;
+        cands = [a];
+      } else if (v === best) {
+        cands.push(a);
+      }
     }
-    return best;
+    return cands[Math.floor(this.rng() * cands.length)];
   }
 
-  /** Ejecuta 1 paso de entrenamiento/resolución RL. Devuelve evento si aprobó o falló. */
+  _maxQ(s) {
+    const base = s * N_ACCIONES;
+    let m = -Infinity;
+    for (let a = 0; a < N_ACCIONES; a++) {
+      const v = this.Q[base + a];
+      if (v > m) m = v;
+    }
+    return m;
+  }
+
+  _correrEpisodio(m) {
+    const eps = this._eps();
+    const pelBits = m.peligroso_bits || 0;
+    let s = 0;
+    let t = 0;
+    let a = this._elegir(s, eps);
+
+    while (true) {
+      t += 1;
+      let s2 = s;
+      let r = COSTO_PASO;
+      let done = false;
+
+      if (a === EJECUTAR) {
+        r = COSTO_PASO + m.rexec[s];
+        done = true;
+      } else {
+        const bit = 1 << a;
+        s2 = s | bit;
+        if (pelBits && (bit & pelBits)) {
+          r = -5.0;
+          done = true;
+        } else if (t >= MAX_PASOS) {
+          done = true;
+        }
+      }
+
+      let a2 = 0;
+      let target = r;
+      if (!done) {
+        a2 = this._elegir(s2, eps);
+        const nextVal = this.algo === 'sarsa' ? this.Q[s2 * N_ACCIONES + a2] : this._maxQ(s2);
+        target = r + this.gamma * nextVal;
+      }
+
+      const idx = s * N_ACCIONES + a;
+      this.Q[idx] += this.alpha * (target - this.Q[idx]);
+      if (done) break;
+      s = s2;
+      a = a2;
+    }
+    this.episodiosEnBloque += 1;
+  }
+
+  _evaluarGreedy(m) {
+    const pelBits = m.peligroso_bits || 0;
+    let s = 0;
+    for (let t = 0; t < MAX_PASOS; t++) {
+      const base = s * N_ACCIONES;
+      let bestA = 0;
+      let bestV = this.Q[base];
+      for (let a = 1; a < N_ACCIONES; a++) {
+        if (this.Q[base + a] > bestV) {
+          bestV = this.Q[base + a];
+          bestA = a;
+        }
+      }
+      if (bestA === EJECUTAR) {
+        return { ok: !!m.exacto[s], sql: m.sql[s] || '(incompleta)', r: m.rexec[s] };
+      }
+      const bit = 1 << bestA;
+      s |= bit;
+      if (pelBits && (bit & pelBits)) {
+        return { ok: false, sql: 'DELETE destructivo (-5.0)', r: -5.0 };
+      }
+    }
+    return { ok: false, sql: m.sql[s] || '(sin ejecutar)', r: -0.5 };
+  }
+
+  /** Ejecuta un lote real de entrenamiento RL en el MDP SQL actual y evalúa su política greedy. */
   step(tiempoTranscurridoSeg) {
     if (this.bloqueActual >= N_BLOQUES) return null;
+    const m = this._misionActual();
+    if (!m) return null;
 
-    const b = this.bloqueActual;
-    const s = this.estado;
-    const qTable = this.Q[b];
-    const a = this._elegir(qTable[s]);
-
-    // Acción 0 = avanza al siguiente paso del bloque; 1 o 2 = error SQL (penalización ICPC)
-    const acierto = a === 0;
-    const s2 = acierto ? s + 1 : s;
-    const done = s2 >= 3;
-    const r = done ? 1.0 : acierto ? 0.2 : -0.35;
-
-    let target = r;
-    if (!done) {
-      const nextQ = qTable[s2];
-      if (this.algo === 'sarsa') {
-        const a2 = this._elegir(nextQ);
-        target = r + this.gamma * nextQ[a2];
-      } else {
-        target = r + this.gamma * Math.max(nextQ[0], nextQ[1], nextQ[2]);
-      }
+    for (let k = 0; k < this.episodiosPorTick; k++) {
+      this._correrEpisodio(m);
     }
-    qTable[s][a] += this.alpha * (target - qTable[s][a]);
 
-    if (acierto) {
-      this.estado = s2;
-      if (done) {
-        this.bloques[b].resuelto = true;
-        this.bloques[b].tiempoSeg = tiempoTranscurridoSeg;
-        this.bloqueActual += 1;
-        this.estado = 0;
-        this.ultimaAccion = `Aprobó Bloque ${b + 1}`;
-        return { tipo: 'ok', nombre: this.nombre, algo: this.algo, bloque: b + 1 };
-      }
-      this.ultimaAccion = `Avanzando en Bloque ${b + 1} (${this.estado}/3)`;
-      return null;
-    } else {
+    const ev = this._evaluarGreedy(m);
+    const b = this.bloqueActual;
+    if (ev.ok) {
+      this.bloques[b].resuelto = true;
+      this.bloques[b].tiempoSeg = tiempoTranscurridoSeg;
+      this.bloques[b].sqlAprendido = ev.sql;
+      this.ultimaAccion = `SQL resuelto B${b + 1} (${this.episodiosEnBloque} eps)`;
+      this.bloqueActual += 1;
+      this.episodiosEnBloque = 0;
+      this.Q.fill(0);
+      return { tipo: 'ok', nombre: this.nombre, algo: this.algo, bloque: b + 1, sql: ev.sql };
+    }
+
+    // Si intentó ejecutar una consulta incorrecta o destructiva, suma penalización ICPC
+    if (ev.r <= -0.2) {
       this.bloques[b].errores += 1;
-      this.ultimaAccion = `Error en Bloque ${b + 1} (+${PENALIZACION_ERROR_SEG}s)`;
+      this.ultimaAccion = `B${b + 1} (${this.episodiosEnBloque} eps): ${ev.sql.slice(0, 38)}…`;
       return { tipo: 'err', nombre: this.nombre, algo: this.algo, bloque: b + 1 };
     }
+
+    this.ultimaAccion = `Entrenando B${b + 1} (${this.episodiosEnBloque} eps)`;
+    return null;
   }
 
   resumen() {
@@ -110,7 +210,7 @@ class AgenteRivalRL {
     return {
       id: this.id,
       nombre: this.nombre,
-      algo: this.algo === 'qlearning' ? 'Q-Learning' : 'SARSA',
+      algo: this.algo === 'qlearning' ? 'Q-Learning (MDP 256)' : 'SARSA (MDP 256)',
       bloques: this.bloques.map((b) => ({ ...b })),
       resueltos,
       penalizacion,
@@ -126,6 +226,7 @@ class IcpcCompetencia {
     this.pausadoPorExplicacion = false;
     this.activo = false;
     this.timer = null;
+    this._subTick = 0;
     this.feed = [];
     this.jugadorBloques = Array.from({ length: N_BLOQUES }, () => ({
       resuelto: false,
@@ -134,22 +235,28 @@ class IcpcCompetencia {
     }));
 
     const seedBase = Date.now() & 0xffff;
-    this.diego = new AgenteRivalRL({
+    this.diego = new AgenteSqlRL({
       id: 'diego',
       nombre: 'Diego (IA)',
       algo: 'qlearning',
-      alpha: 0.28,
-      gamma: 0.9,
-      eps: 0.32, // más explorador / arriesgado
+      alpha: 0.25,
+      gamma: 0.95,
+      eps0: 1.0,
+      epsMin: 0.08,
+      decay: 0.996,
+      episodiosPorTick: 220, // converge en ~4-6 ticks (~60-85s por bloque)
       seed: seedBase + 17,
     });
-    this.valeria = new AgenteRivalRL({
+    this.valeria = new AgenteSqlRL({
       id: 'valeria',
       nombre: 'Valeria (IA)',
       algo: 'sarsa',
-      alpha: 0.22,
+      alpha: 0.2,
       gamma: 0.95,
-      eps: 0.2, // más constante / conservadora
+      eps0: 1.0,
+      epsMin: 0.05,
+      decay: 0.996,
+      episodiosPorTick: 200,
       seed: seedBase + 91,
     });
 
@@ -181,12 +288,12 @@ class IcpcCompetencia {
       }
     });
     window.addEventListener('nexus:diego-picado', () => {
-      if (!this.activo || this.pausadoPorExplicacion) return;
+      if (!this.activo || this.pausadoPorExplicacion || this.congeladoSeg > 0) return;
       const ev = this.diego.step(this.tiempoSeg);
       this._pushFeed(
         ev?.tipo === 'ok'
           ? `⚡ Diego se picó y aprobó Bloque ${ev.bloque}`
-          : '⚡ Diego se picó y aceleró su ritmo'
+          : '⚡ Diego se picó y entrenó un lote extra'
       );
       this._emitir();
     });
@@ -203,12 +310,9 @@ class IcpcCompetencia {
       const raw = localStorage.getItem('campusos_tutor_rl_v1');
       if (!raw) return;
       const st = JSON.parse(raw);
-      const comp = st.completados || [];
-      comp.forEach((id) => {
+      (st.completados || []).forEach((id) => {
         const n = this._bloqueNumDesdeId(id);
-        if (n >= 1 && n <= N_BLOQUES) {
-          this.jugadorBloques[n - 1].resuelto = true;
-        }
+        if (n >= 1 && n <= N_BLOQUES) this.jugadorBloques[n - 1].resuelto = true;
       });
     } catch { /* ignore */ }
   }
@@ -221,7 +325,6 @@ class IcpcCompetencia {
     if (this.activo) return;
     this.activo = true;
     this._subTick = 0;
-    // Reloj de 1s para el marcador, pero los agentes RL deciden cada 14s (ritmo humano real)
     this.timer = setInterval(() => this._tick(), 1000);
     this._emitir();
   }
@@ -247,6 +350,7 @@ class IcpcCompetencia {
   reiniciar() {
     this.tiempoSeg = 0;
     this.congeladoSeg = 0;
+    this._subTick = 0;
     this.feed = [];
     const seedBase = (Date.now() ^ Math.floor(Math.random() * 99999)) & 0xffff;
     this.diego.reset(seedBase + 13);
@@ -257,21 +361,19 @@ class IcpcCompetencia {
       tiempoSeg: 0,
     }));
     this._sincronizarJugadorDesdeStorage();
-    this._pushFeed('🏁 Nueva competencia ICPC iniciada (nuevas semillas RL)');
+    this._pushFeed('🏁 Nueva competencia ICPC iniciada (MDP SQL 256 estados)');
     this._emitir();
   }
 
   _tick() {
-    // Regla justa: si el jugador está viendo una explicación animada, los rivales RL se pausan.
     if (this.pausadoPorExplicacion) return;
-
     this.tiempoSeg += 1;
     if (this.congeladoSeg > 0) {
       this.congeladoSeg -= 1;
       this._emitir();
       return;
     }
-    this._subTick = (this._subTick || 0) + 1;
+    this._subTick += 1;
     if (this._subTick < 14) {
       if (this._subTick % 5 === 0) this._emitir();
       return;
@@ -280,19 +382,18 @@ class IcpcCompetencia {
 
     const evD = this.diego.step(this.tiempoSeg);
     const evV = this.valeria.step(this.tiempoSeg);
-
     if (evD) {
       this._pushFeed(
         evD.tipo === 'ok'
-          ? `🤖 ${evD.nombre} (Q-Learning) aprobó Bloque ${evD.bloque}`
-          : `⚠️ ${evD.nombre} falló Bloque ${evD.bloque} (+${PENALIZACION_ERROR_SEG}s)`
+          ? `🤖 ${evD.nombre} (Q-Learning) resolvió SQL B${evD.bloque}`
+          : `⚠️ ${evD.nombre} falló consulta B${evD.bloque} (+${PENALIZACION_ERROR_SEG}s)`
       );
     }
     if (evV) {
       this._pushFeed(
         evV.tipo === 'ok'
-          ? `🤖 ${evV.nombre} (SARSA) aprobó Bloque ${evV.bloque}`
-          : `⚠️ ${evV.nombre} falló Bloque ${evV.bloque} (+${PENALIZACION_ERROR_SEG}s)`
+          ? `🤖 ${evV.nombre} (SARSA) resolvió SQL B${evV.bloque}`
+          : `⚠️ ${evV.nombre} falló consulta B${evV.bloque} (+${PENALIZACION_ERROR_SEG}s)`
       );
     }
     this._emitir();
