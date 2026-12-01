@@ -3,6 +3,35 @@
 
 const STORAGE_KEY = 'campusos_tutor_rl_v1';
 
+// Regla de aprobación: Bloques 1-4 exigen 3 ejercicios resueltos; el Bloque 5 (parcial) solo 1 reto integrador.
+export const EJERCICIOS_POR_BLOQUE = 3;
+const XP_EJERCICIO_INTERMEDIO = 20;
+
+export function ejerciciosRequeridos(bloque) {
+  if (!bloque) return EJERCICIOS_POR_BLOQUE;
+  if (bloque.numero === 5 || bloque.id === 'b5_parcial') return 1;
+  return EJERCICIOS_POR_BLOQUE;
+}
+
+function estadoInicial() {
+  return {
+    xp: 0,
+    insignias: [],
+    completados: [],
+    // Memoria pedagógica RL por tag: dominio [0..1] y errores acumulados
+    tags: {
+      select: { dominio: 0.5, errores: 0, aciertos: 0 },
+      where: { dominio: 0.5, errores: 0, aciertos: 0 },
+      like: { dominio: 0.5, errores: 0, aciertos: 0 },
+      order_by: { dominio: 0.5, errores: 0, aciertos: 0 },
+      distinct: { dominio: 0.5, errores: 0, aciertos: 0 },
+    },
+    intentosBloque: {},
+    // Ejercicios resueltos (consecutivos) por bloque, mientras el bloque no está aprobado
+    progresoEjercicios: {},
+  };
+}
+
 const PISTAS_POR_CATEGORIA = {
   falta_from:
     'Indicaste qué columnas quieres ver, pero falta decir de qué tabla vienen. Recuerda usar FROM <tabla>.',
@@ -173,24 +202,21 @@ export class TutorRL {
   }
 
   _cargar() {
+    const base = estadoInicial();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const guardado = JSON.parse(raw);
+        return {
+          ...base,
+          ...guardado,
+          tags: { ...base.tags, ...(guardado.tags || {}) },
+          intentosBloque: guardado.intentosBloque || {},
+          progresoEjercicios: guardado.progresoEjercicios || {},
+        };
+      }
     } catch (_) { /* ignore */ }
-    return {
-      xp: 0,
-      insignias: [],
-      completados: [],
-      // Memoria pedagógica RL por tag: dominio [0..1] y errores acumulados
-      tags: {
-        select: { dominio: 0.5, errores: 0, aciertos: 0 },
-        where: { dominio: 0.5, errores: 0, aciertos: 0 },
-        like: { dominio: 0.5, errores: 0, aciertos: 0 },
-        order_by: { dominio: 0.5, errores: 0, aciertos: 0 },
-        distinct: { dominio: 0.5, errores: 0, aciertos: 0 },
-      },
-      intentosBloque: {},
-    };
+    return base;
   }
 
   _guardar() {
@@ -203,6 +229,37 @@ export class TutorRL {
     if (!bloqueId) return;
     if (!this.estado.intentosBloque) this.estado.intentosBloque = {};
     this.estado.intentosBloque[bloqueId] = 0;
+    this._guardar();
+  }
+
+  /**
+   * Nueva partida: borra completados, XP, insignias, intentos y progreso de ejercicios.
+   * Por defecto conserva la memoria pedagógica (dominio por tag) del Tutor RL.
+   */
+  resetearPartida({ conservarTags = true } = {}) {
+    const limpio = estadoInicial();
+    this.estado.xp = 0;
+    this.estado.insignias = [];
+    this.estado.completados = [];
+    this.estado.intentosBloque = {};
+    this.estado.progresoEjercicios = {};
+    if (!conservarTags) this.estado.tags = limpio.tags;
+    this._guardar();
+    return this.estado;
+  }
+
+  /** Ejercicios ya resueltos de un bloque (0..requeridos). */
+  progresoBloque(bloqueId) {
+    return (this.estado.progresoEjercicios || {})[bloqueId] || 0;
+  }
+
+  /** Al cambiar de BD, los bloques aún no aprobados reinician su serie de ejercicios. */
+  reiniciarEjerciciosPendientes() {
+    const progreso = this.estado.progresoEjercicios || {};
+    for (const id of Object.keys(progreso)) {
+      if (!this.estado.completados.includes(id)) delete progreso[id];
+    }
+    this.estado.progresoEjercicios = progreso;
     this._guardar();
   }
 
@@ -258,25 +315,68 @@ export class TutorRL {
     prev.dominio = Math.min(1.0, +(prev.dominio + 0.25 * (1 - prev.dominio)).toFixed(2));
     this.estado.tags[tag] = prev;
 
+    if (!this.estado.progresoEjercicios) this.estado.progresoEjercicios = {};
+    if (!this.estado.intentosBloque) this.estado.intentosBloque = {};
+    const requerido = ejerciciosRequeridos(bloque);
     const yaEstaba = this.estado.completados.includes(bloque.id);
-    let xpGanado = 0;
-    if (!yaEstaba) {
-      this.estado.completados.push(bloque.id);
-      xpGanado = (bloque.xp || 100) + (usoPista ? 0 : 25);
-      this.estado.xp += xpGanado;
-      if (bloque.insignia && !this.estado.insignias.includes(bloque.insignia)) {
-        this.estado.insignias.push(bloque.insignia);
-      }
+
+    // Repaso de un bloque ya aprobado: no suma progreso ni XP
+    if (yaEstaba) {
+      this.estado.intentosBloque[bloque.id] = 0;
+      this._guardar();
+      return {
+        xpGanado: 0,
+        nuevoDominio: prev.dominio,
+        progreso: requerido,
+        requerido,
+        bloqueCompleto: false,
+        repaso: true,
+        mensaje: '¡Bien! Repaso completado.',
+      };
     }
+
+    const progreso = Math.min(requerido, (this.estado.progresoEjercicios[bloque.id] || 0) + 1);
+    this.estado.progresoEjercicios[bloque.id] = progreso;
     this.estado.intentosBloque[bloque.id] = 0;
+
+    // Ejercicio intermedio: suma un poco de XP, pero el bloque aún no se aprueba
+    if (progreso < requerido) {
+      this.estado.xp += XP_EJERCICIO_INTERMEDIO;
+      this._guardar();
+      const faltan = requerido - progreso;
+      return {
+        xpGanado: XP_EJERCICIO_INTERMEDIO,
+        nuevoDominio: prev.dominio,
+        progreso,
+        requerido,
+        bloqueCompleto: false,
+        repaso: false,
+        mensaje: `¡Ejercicio ${progreso}/${requerido} resuelto! (+${XP_EJERCICIO_INTERMEDIO} XP). ${
+          faltan === 1 ? 'Te falta 1 ejercicio' : `Te faltan ${faltan} ejercicios`
+        } para aprobar el bloque.`,
+      };
+    }
+
+    // Último ejercicio de la serie: bloque aprobado
+    this.estado.completados.push(bloque.id);
+    const xpGanado = (bloque.xp || 100) + (usoPista ? 0 : 25);
+    this.estado.xp += xpGanado;
+    if (bloque.insignia && !this.estado.insignias.includes(bloque.insignia)) {
+      this.estado.insignias.push(bloque.insignia);
+    }
+    delete this.estado.progresoEjercicios[bloque.id];
     this._guardar();
 
     return {
       xpGanado,
       nuevoDominio: prev.dominio,
-      mensaje: yaEstaba
-        ? '¡Bien! Repaso completado.'
-        : `¡Excelente! Bloque superado (+${xpGanado} XP · Insignia: ${bloque.insignia}).`,
+      progreso: requerido,
+      requerido,
+      bloqueCompleto: true,
+      repaso: false,
+      mensaje: `¡Excelente! Bloque superado${
+        requerido > 1 ? ` (${requerido}/${requerido} ejercicios)` : ''
+      } (+${xpGanado} XP · Insignia: ${bloque.insignia}).`,
     };
   }
 

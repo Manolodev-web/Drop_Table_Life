@@ -73,50 +73,255 @@
   },
   "apuntes": [
     {
-      "id": "pdf_1",
-      "titulo": "PDF 1 — ¿Qué es una base de datos?",
+      "id": "ficha_1",
+      "titulo": "Ficha 1 — ¿Qué es una base de datos?",
       "nota_clave": "CampusOS — Práctica BD · Clave: SELECTme",
-      "resumen": "Una base de datos es un sistema organizado para almacenar información y consultarla con SQL.",
+      "resumen": "Una base de datos es un sistema organizado para guardar y consultar información. En SQL los datos viven en tablas: cada tabla tiene filas (registros) y columnas (atributos).",
       "puntos": [
-        "Entidades universitarias: Estudiantes, Docentes, Materias, Inscripciones y Aulas.",
-        "SQL (Structured Query Language) permite pedir información, filtrarla y ordenarla."
+        "Entidad: algo sobre lo que guardamos datos (ej. un Estudiante).",
+        "Tabla: la estructura que agrupa esos registros (ej. estudiantes).",
+        "Fila (registro): una instancia concreta dentro de la tabla (ej. Ana Pérez).",
+        "Atributo (columna): cada característica guardada (id, nombre, apellido, carrera, semestre, edad).",
+        "SQL (Structured Query Language) permite pedir, filtrar y ordenar esos datos sin modificarlos."
       ],
       "ejemplo": "SELECT * FROM estudiantes;",
-      "regla": "Las consultas SELECT solo leen datos; no modifican la base de datos."
+      "tabla_ejemplo": {
+        "titulo": "De la entidad a la tabla",
+        "label_entrada": "Conceptos clave",
+        "label_salida": "Tabla estudiantes",
+        "entrada": {
+          "columnas": ["Concepto", "Significado"],
+          "filas": [
+            ["Entidad", "Estudiante"],
+            ["Tabla", "estudiantes"],
+            ["Fila", "Un estudiante concreto"],
+            ["Atributo", "id, nombre, carrera…"]
+          ]
+        },
+        "salida": {
+          "columnas": ["id", "nombre", "carrera", "edad"],
+          "filas": [
+            [1, "Ana", "Sistemas", 20],
+            [2, "Luis", "Industrial", 22],
+            [3, "María", "Sistemas", 21]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "SELECT * FROM estudiantes WHERE;",
+        "bien": "SELECT * FROM estudiantes;",
+        "explicacion": "SELECT * no elimina filas: solo muestra todas las columnas. Y WHERE no puede quedar vacío."
+      },
+      "regla": "SELECT solo lee datos; no modifica ni borra la base de datos."
     },
     {
-      "id": "pdf_2",
-      "titulo": "PDF 2 — Entidad, tabla y atributo",
-      "resumen": "Entidad → Tabla → Filas (registros) → Atributos (columnas).",
+      "id": "ficha_2",
+      "titulo": "Ficha 2 — Llaves primaria (PK) y foránea (FK)",
+      "resumen": "La llave primaria identifica de forma única cada fila. La llave foránea apunta a la PK de otra tabla y crea la relación entre ellas.",
       "puntos": [
-        "Entidad: aquello sobre lo que guardamos datos (ej. un estudiante).",
-        "Tabla: la estructura que agrupa registros (ej. estudiantes).",
-        "Atributo: cada característica o columna (nombre, apellido, carrera, semestre, edad)."
+        "PRIMARY KEY (PK): columna única, no nula, que identifica cada fila (ej. estudiantes.id).",
+        "FOREIGN KEY (FK): columna que guarda el id de otra tabla (ej. inscripciones.estudiante_id → estudiantes.id).",
+        "Relación: inscripciones.estudiante_id → estudiantes.id",
+        "Relación: inscripciones.materia_id → materias.id",
+        "Relación: materias.docente_id → docentes.id"
       ],
-      "ejemplo": "estudiantes(id, nombre, apellido, carrera, semestre, edad)",
-      "regla": "Cada fila representa una instancia concreta (un estudiante)."
+      "ejemplo": "-- Estudiantes con sus materias inscritas\nSELECT estudiantes.nombre, materias.nombre\nFROM estudiantes\nJOIN inscripciones ON inscripciones.estudiante_id = estudiantes.id\nJOIN materias ON materias.id = inscripciones.materia_id;",
+      "tabla_ejemplo": {
+        "titulo": "PK en estudiantes · FK en inscripciones",
+        "label_entrada": "estudiantes (PK = id)",
+        "label_salida": "inscripciones (FK = estudiante_id)",
+        "entrada": {
+          "columnas": ["id (PK)", "nombre"],
+          "filas": [
+            [1, "Ana"],
+            [2, "Luis"],
+            [3, "María"]
+          ]
+        },
+        "salida": {
+          "columnas": ["id", "estudiante_id (FK)", "materia_id (FK)", "nota"],
+          "filas": [
+            [1, 1, 10, 8.5],
+            [2, 1, 11, 7.0],
+            [3, 2, 10, 9.2]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "Buscar al estudiante por la FK de otra tabla.",
+        "bien": "WHERE estudiantes.id = 2 → consulta la tabla dueña de la PK.",
+        "explicacion": "La FK solo apunta a la PK. Para obtener los datos del estudiante siempre se consulta la tabla dueña de la PK."
+      },
+      "regla": "Antes de unir dos tablas, identifica qué columna es PK y cuál es FK."
     },
     {
-      "id": "pdf_3",
-      "titulo": "PDF 3 — Llaves (PK y FK)",
-      "resumen": "La llave primaria identifica; la llave foránea conecta.",
+      "id": "ficha_3",
+      "titulo": "Ficha 3 — SELECT y FROM",
+      "resumen": "SELECT elige las columnas que verás. FROM indica de qué tabla salen los datos. Con * traes todas las columnas; con una lista separada por comas traes solo las que necesitas.",
       "puntos": [
-        "PRIMARY KEY (PK): identifica de forma única cada registro (ej. estudiantes.id).",
-        "FOREIGN KEY (FK): apunta a la PK de otra tabla (ej. inscripciones.estudiante_id → estudiantes.id)."
+        "SELECT * FROM estudiantes; → todas las columnas, todas las filas.",
+        "SELECT nombre, carrera FROM estudiantes; → solo esas dos columnas.",
+        "Siempre se escribe FROM <tabla> para saber de dónde leer.",
+        "Las columnas se separan con coma, sin coma al final.",
+        "DISTINCT (ver Ficha 6) evita filas duplicadas en el resultado."
       ],
-      "ejemplo": "materias.docente_id → docentes.id",
-      "regla": "Antes de unir tablas, ubica siempre qué columna es PK y cuál es FK."
+      "ejemplo": "-- Todas las columnas\nSELECT * FROM estudiantes;\n\n-- Solo dos columnas\nSELECT nombre, carrera FROM estudiantes;",
+      "tabla_ejemplo": {
+        "titulo": "Elegir columnas",
+        "label_entrada": "Tabla completa",
+        "label_salida": "Solo nombre y carrera",
+        "entrada": {
+          "columnas": ["id", "nombre", "carrera", "edad"],
+          "filas": [
+            [1, "Ana", "Sistemas", 20],
+            [2, "Luis", "Industrial", 22],
+            [3, "María", "Sistemas", 21]
+          ]
+        },
+        "salida": {
+          "columnas": ["nombre", "carrera"],
+          "filas": [
+            ["Ana", "Sistemas"],
+            ["Luis", "Industrial"],
+            ["María", "Sistemas"]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "SELECT nombre carrera FROM estudiantes;",
+        "bien": "SELECT nombre, carrera FROM estudiantes;",
+        "explicacion": "Falta la coma entre columnas. Sin coma, SQL cree que 'nombre carrera' es un alias y no encuentra la columna."
+      },
+      "regla": "Orden de escritura: SELECT <columnas> FROM <tabla>; y separa columnas con coma."
     },
     {
-      "id": "pdf_4",
-      "titulo": "PDF 4 — Anatomía de una consulta",
-      "resumen": "SELECT elige columnas · FROM indica la tabla · WHERE filtra filas.",
+      "id": "ficha_4",
+      "titulo": "Ficha 4 — WHERE y operadores",
+      "resumen": "WHERE filtra las filas según una condición. Se combina con AND (ambas condiciones) y OR (al menos una). Los operadores de comparación permiten filtrar por igualdad o por rango.",
       "puntos": [
-        "Orden de escritura: SELECT → FROM → WHERE → ORDER BY.",
-        "El asterisco (*) trae todas las columnas; separar con comas trae columnas específicas."
+        "Igualdad: = → edad = 20 · Texto: carrera = 'Sistemas'",
+        "Rangos: > < >= <=",
+        "Distinto: != (también <>)",
+        "AND: se cumplen ambas condiciones.",
+        "OR: se cumple al menos una.",
+        "WHERE va después de FROM y antes de ORDER BY."
       ],
-      "ejemplo": "SELECT nombre, carrera FROM estudiantes WHERE edad > 20 ORDER BY edad DESC;",
-      "regla": "Siempre indica FROM <tabla> para que SQL sepa de dónde obtener los datos."
+      "ejemplo": "SELECT nombre, edad\nFROM estudiantes\nWHERE carrera = 'Sistemas' AND edad > 20;",
+      "tabla_ejemplo": {
+        "titulo": "Filtrar con WHERE ... AND ...",
+        "label_entrada": "Todos los estudiantes",
+        "label_salida": "Sistemas y edad > 20",
+        "entrada": {
+          "columnas": ["nombre", "carrera", "edad"],
+          "filas": [
+            ["Ana", "Sistemas", 20],
+            ["Luis", "Industrial", 22],
+            ["María", "Sistemas", 21],
+            ["Carlos", "Sistemas", 19]
+          ]
+        },
+        "salida": {
+          "columnas": ["nombre", "carrera", "edad"],
+          "filas": [
+            ["María", "Sistemas", 21]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "WHERE edad = > 20   ·   WHERE carrera = Sistemas",
+        "bien": "WHERE edad > 20   ·   WHERE carrera = 'Sistemas'",
+        "explicacion": "Los operadores no llevan espacio entre sí, y los textos siempre van entre comillas simples."
+      },
+      "regla": "WHERE filtra filas antes de ordenar. Textos siempre entre comillas simples."
+    },
+    {
+      "id": "ficha_5",
+      "titulo": "Ficha 5 — BETWEEN, LIKE e IN",
+      "resumen": "BETWEEN filtra por rango (incluye los extremos). LIKE busca patrones de texto usando %. IN comprueba si un valor está dentro de una lista.",
+      "puntos": [
+        "BETWEEN a AND b: incluye ambos extremos.",
+        "LIKE 'A%': empieza con A · LIKE '%a': termina en a.",
+        "LIKE '%ar%': contiene 'ar' · LIKE '_a%': segunda letra es 'a'.",
+        "IN ('Sistemas', 'Industrial'): equivale a carrera = 'Sistemas' OR carrera = 'Industrial'.",
+        "Se pueden combinar: WHERE carrera IN (...) AND edad BETWEEN ... AND nombre LIKE '...'."
+      ],
+      "tabla_patrones": [
+        { "patron": "A%",   "significado": "Empieza con A",      "ejemplo": "Ana, Andrés" },
+        { "patron": "%a",   "significado": "Termina en a",       "ejemplo": "Ana, María" },
+        { "patron": "%ar%", "significado": "Contiene 'ar'",      "ejemplo": "María, Carlos" },
+        { "patron": "_a%",  "significado": "2ª letra es 'a'",    "ejemplo": "Valeria, Mateo" }
+      ],
+      "ejemplo": "SELECT nombre, carrera, edad\nFROM estudiantes\nWHERE carrera IN ('Sistemas', 'Industrial')\n  AND edad BETWEEN 18 AND 25\n  AND nombre LIKE 'M%';",
+      "tabla_ejemplo": {
+        "titulo": "Combinando IN + BETWEEN + LIKE",
+        "label_entrada": "Todos los estudiantes",
+        "label_salida": "Sistemas/Industrial · 18–25 · nombre con M",
+        "entrada": {
+          "columnas": ["nombre", "carrera", "edad"],
+          "filas": [
+            ["María", "Sistemas", 21],
+            ["Mateo", "Industrial", 24],
+            ["Ana", "Sistemas", 20],
+            ["Marcos", "Derecho", 23],
+            ["Marta", "Sistemas", 28]
+          ]
+        },
+        "salida": {
+          "columnas": ["nombre", "carrera", "edad"],
+          "filas": [
+            ["María", "Sistemas", 21],
+            ["Mateo", "Industrial", 24]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "WHERE nombre = 'M%'",
+        "bien": "WHERE nombre LIKE 'M%'",
+        "explicacion": "El operador = busca coincidencia exacta. Para patrones siempre se usa LIKE."
+      },
+      "regla": "LIKE solo con patrones (% y _). BETWEEN incluye los extremos."
+    },
+    {
+      "id": "ficha_6",
+      "titulo": "Ficha 6 — ORDER BY, DISTINCT y el orden del Parcial",
+      "resumen": "DISTINCT quita filas duplicadas del resultado. ORDER BY ordena por una columna, ascendente (ASC) o descendente (DESC). En el parcial respeta el orden fijo de las cláusulas.",
+      "puntos": [
+        "DISTINCT va justo después de SELECT.",
+        "ORDER BY <col> ASC ordena de menor a mayor (A→Z, 1→9).",
+        "ORDER BY <col> DESC ordena de mayor a menor (Z→A, 9→1).",
+        "Orden fijo de cláusulas: SELECT → FROM → WHERE → ORDER BY → LIMIT.",
+        "El Parcial combina DISTINCT + IN + BETWEEN + LIKE + ORDER BY edad DESC."
+      ],
+      "ejemplo": "-- 1) Básico: carreras únicas ordenadas\nSELECT DISTINCT carrera\nFROM estudiantes\nORDER BY carrera ASC;\n\n-- 2) Parcial completo\nSELECT DISTINCT nombre, carrera, edad\nFROM estudiantes\nWHERE carrera IN ('Sistemas', 'Industrial')\n  AND edad BETWEEN 18 AND 25\n  AND nombre LIKE 'M%'\nORDER BY edad DESC;",
+      "tabla_ejemplo": {
+        "titulo": "DISTINCT + ORDER BY ASC",
+        "label_entrada": "Carreras repetidas",
+        "label_salida": "Carreras únicas ordenadas",
+        "entrada": {
+          "columnas": ["carrera"],
+          "filas": [
+            ["Sistemas"],
+            ["Industrial"],
+            ["Sistemas"],
+            ["Derecho"],
+            ["Industrial"]
+          ]
+        },
+        "salida": {
+          "columnas": ["carrera"],
+          "filas": [
+            ["Derecho"],
+            ["Industrial"],
+            ["Sistemas"]
+          ]
+        }
+      },
+      "error_comun": {
+        "mal": "SELECT nombre FROM estudiantes ORDER BY WHERE edad > 20;",
+        "bien": "SELECT nombre FROM estudiantes WHERE edad > 20 ORDER BY nombre;",
+        "explicacion": "WHERE siempre va antes de ORDER BY. Las cláusulas tienen un orden fijo en SQL."
+      },
+      "regla": "SELECT → FROM → WHERE → ORDER BY. DISTINCT va pegado al SELECT."
     }
   ],
   "esquema_er": {

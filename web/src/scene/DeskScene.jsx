@@ -2,6 +2,29 @@ import { useState, useEffect, useRef } from 'preact/hooks';
 import { createEngine } from './engine.js';
 import { SCENARIOS } from './world.js';
 import nivel1 from '../../../content/nivel1.json';
+import PhoneOverlay from '../components/PhoneOverlay.jsx';
+import { chatDirector } from '../tutor/chatDirector.js';
+import { TutorRL } from '../tutor/tutorRL.js';
+
+// Claves de la partida guardada que se limpian al empezar una nueva
+const CLAVES_CHAT_PARTIDA = ['campusos_chat_v1', 'campusos_chat_extras_v1'];
+
+/**
+ * Nueva partida: reinicia el progreso del Tutor RL (campusos_tutor_rl_v1) y el chat
+ * (campusos_chat_v1 + las reacciones de bloque campusos_chat_extras_v1).
+ * Se conservan los hallazgos secretos (campusos_secretos_v1) y la memoria pedagógica del tutor.
+ */
+function limpiarPartidaAnterior() {
+  try { new TutorRL().resetearPartida(); } catch { /* ignore */ }
+  CLAVES_CHAT_PARTIDA.forEach((k) => {
+    try { localStorage.removeItem(k); } catch { /* ignore */ }
+  });
+  try {
+    // Las apps ya montadas (widget de progreso, chat del móvil) releen su estado al oír 'storage'
+    window.dispatchEvent(new StorageEvent('storage', { key: null }));
+  } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('nexus:partida-reset'));
+}
 
 function webglAvailable() {
   try {
@@ -122,7 +145,19 @@ export default function DeskScene({ active }) {
   // Teléfono (2 pasos: lock screen → chat oscuro)
   const [phoneOpen, setPhoneOpen] = useState(false);
   const [phoneUnlocked, setPhoneUnlocked] = useState(false);
-  const [phoneReply, setPhoneReply] = useState(null);
+  const [demoUnlock, setDemoUnlock] = useState(false);
+  const [nivel1Aprobado, setNivel1Aprobado] = useState(() => {
+    try {
+      const raw = localStorage.getItem('campusos_tutor_rl_v1');
+      return raw ? (JSON.parse(raw).completados?.length || 0) >= 5 : false;
+    } catch { return false; }
+  });
+  const [phoneReply, setPhoneReply] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('campusos_chat_v1') || '{}');
+      return nivel1.celular_inicio.opciones.find((o) => o.id === saved.elegida) || null;
+    } catch { return null; }
+  });
   const msgContainerRef = useRef(null);
   const hookFiredRef = useRef(false);
   const ringTimerRef = useRef(null);
@@ -142,8 +177,28 @@ export default function DeskScene({ active }) {
   const closePhone = () => {
     setPhoneOpen(false);
     setPhoneUnlocked(false);
-    setPhoneReply(null);
   };
+
+  useEffect(() => {
+    const syncChat = () => {
+      try {
+        const saved = JSON.parse(localStorage.getItem('campusos_chat_v1') || '{}');
+        setPhoneReply(nivel1.celular_inicio.opciones.find((o) => o.id === saved.elegida) || null);
+      } catch { /* ignore */ }
+    };
+    const syncProgress = () => {
+      try {
+        const raw = localStorage.getItem('campusos_tutor_rl_v1');
+        setNivel1Aprobado(raw ? (JSON.parse(raw).completados?.length || 0) >= 5 : false);
+      } catch { /* ignore */ }
+    };
+    window.addEventListener('nexus:chat-sync', syncChat);
+    window.addEventListener('nexus:mision-resuelta', syncProgress);
+    return () => {
+      window.removeEventListener('nexus:chat-sync', syncChat);
+      window.removeEventListener('nexus:mision-resuelta', syncProgress);
+    };
+  }, []);
 
   useEffect(() => {
     if (msgContainerRef.current) {
@@ -171,7 +226,6 @@ export default function DeskScene({ active }) {
           setNotebookOpen(false);
           setPhoneOpen(true);
           setPhoneUnlocked(false);
-          setPhoneReply(null);
           window.fx?.play?.('notificacion');
         },
         onOpenNotebook: () => {
@@ -307,6 +361,14 @@ export default function DeskScene({ active }) {
 
   const sc = SCENARIOS[scenario];
   const start = () => {
+    // Una partida nueva siempre empieza desde cero (0/5 bloques). Si el menú se reabre
+    // con Esc en plena partida, "Empezar juego" la reanuda sin borrar nada.
+    if (!started) {
+      limpiarPartidaAnterior();
+      chatDirector.resetear();
+      setNivel1Aprobado(false);
+      setPhoneReply(null);
+    }
     menuOpenRef.current = false;
     setStarted(true); setMenuOpen(false);
     window.fx?.play?.('tecla');
@@ -384,17 +446,45 @@ export default function DeskScene({ active }) {
 
               {chaptersOpen && (
                 <div class="flex flex-col gap-1.5 mt-1">
-                  {SCENARIOS.slice(1).map((s) => (
-                    <button key={s.id} onClick={() => { setScenario(s.id); window.fx?.play?.('tecla'); }}
-                      class={`px-4 py-2.5 rounded-lg text-left border transition-colors ${scenario === s.id ? 'border-amber-500/70 bg-amber-500/10' : 'border-nexus-border bg-white/[0.02] hover:border-nexus-muted'}`}>
-                      <div class="flex items-center gap-2">
-                        <span class={`font-mono text-xs ${scenario === s.id ? 'text-amber-400' : 'text-nexus-muted'}`}>{s.id}.</span>
-                        <span class="text-sm font-medium text-white">{s.nombre}</span>
-                        <span class="ml-auto text-[10px] text-nexus-muted">{s.lugar}</span>
-                      </div>
-                      <p class="text-[11px] text-nexus-muted mt-0.5">{s.desc}</p>
-                    </button>
-                  ))}
+                  {SCENARIOS.slice(1).map((s) => {
+                    const locked = !demoUnlock && s.id > 1 && !nivel1Aprobado;
+                    return (
+                      <button
+                        key={s.id}
+                        disabled={locked}
+                        onClick={() => {
+                          if (locked) return;
+                          setScenario(s.id);
+                          window.fx?.play?.('tecla');
+                        }}
+                        class={`px-4 py-2.5 rounded-lg text-left border transition-colors ${
+                          locked
+                            ? 'border-white/5 bg-white/[0.01] opacity-50 cursor-not-allowed'
+                            : scenario === s.id
+                            ? 'border-amber-500/70 bg-amber-500/10'
+                            : 'border-nexus-border bg-white/[0.02] hover:border-nexus-muted'
+                        }`}
+                      >
+                        <div class="flex items-center gap-2">
+                          <span class={`font-mono text-xs ${scenario === s.id ? 'text-amber-400' : 'text-nexus-muted'}`}>{s.id}.</span>
+                          <span class="text-sm font-medium text-white">{s.nombre}</span>
+                          <span class="ml-auto text-[10px] text-nexus-muted">
+                            {locked ? '🔒 Próximamente (Aprueba Nivel 1)' : s.lugar}
+                          </span>
+                        </div>
+                        <p class="text-[11px] text-nexus-muted mt-0.5">{s.desc}</p>
+                      </button>
+                    );
+                  })}
+                  <label class="flex items-center gap-2 text-[11px] text-slate-400 mt-1 px-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={demoUnlock}
+                      onChange={(e) => setDemoUnlock(e.target.checked)}
+                      class="accent-amber-500"
+                    />
+                    Modo Demo (desbloquear todos los niveles)
+                  </label>
                 </div>
               )}
             </div>
@@ -429,292 +519,14 @@ export default function DeskScene({ active }) {
 
           {/* === MODAL CELULAR · iPhone (Lock Screen 10:20 → Chat oscuro WhatsApp/iMessage) === */}
           {phoneOpen && (
-            <div
-              class="fixed inset-0 z-40 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-              onClick={(e) => { if (e.target === e.currentTarget) closePhone(); }}
-            >
-              <div class="relative window-enter" style={{ maxHeight: '94vh' }}>
-                {/* Cerrar (fuera del marco) */}
-                <button
-                  onClick={closePhone}
-                  aria-label="Cerrar celular"
-                  class="absolute -top-3 -right-3 z-50 w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-white text-sm flex items-center justify-center border border-white/20 shadow-xl"
-                >
-                  ✕
-                </button>
-
-                {/* Marco iPhone */}
-                <div
-                  class="relative rounded-[3.2rem] p-[10px] bg-gradient-to-b from-[#3f3f46] via-[#1c1c1f] to-[#0a0a0c] shadow-[0_0_100px_rgba(0,0,0,0.95),0_0_140px_rgba(16,185,129,0.12),0_0_180px_rgba(139,92,246,0.14)]"
-                  style={{ width: '348px', height: 'min(736px, 92vh)' }}
-                >
-                  {/* Botones laterales (titanio) */}
-                  <div class="absolute -left-[3px] top-[96px] w-[3px] h-8 bg-[#2a2a2e] rounded-l" />
-                  <div class="absolute -left-[3px] top-[148px] w-[3px] h-14 bg-[#2a2a2e] rounded-l" />
-                  <div class="absolute -left-[3px] top-[220px] w-[3px] h-14 bg-[#2a2a2e] rounded-l" />
-                  <div class="absolute -right-[3px] top-[160px] w-[3px] h-20 bg-[#2a2a2e] rounded-r" />
-
-                  {/* Pantalla */}
-                  <div class="relative w-full h-full rounded-[2.6rem] overflow-hidden bg-black">
-                    {/* Dynamic Island */}
-                    <div class="absolute top-2.5 left-1/2 -translate-x-1/2 w-[108px] h-[28px] bg-black rounded-full z-30 pointer-events-none flex items-center justify-end pr-3">
-                      <span class="w-2.5 h-2.5 rounded-full bg-[#121622] ring-1 ring-white/10" />
-                    </div>
-
-                    {!phoneUnlocked ? (
-                      // ============ LOCK SCREEN (iPhone · 10:20) ============
-                      <div class="absolute inset-0 text-white overflow-hidden select-none">
-                        {/* Wallpaper oscuro degradado */}
-                        <div class="absolute inset-0" style={{
-                          background:
-                            'radial-gradient(ellipse 75% 50% at 50% 100%, rgba(251,146,60,0.32) 0%, transparent 62%),' +
-                            'radial-gradient(ellipse 90% 60% at 25% 15%, rgba(99,102,241,0.45) 0%, transparent 65%),' +
-                            'radial-gradient(ellipse 95% 70% at 80% 50%, rgba(88,28,135,0.52) 0%, transparent 65%),' +
-                            '#05030a',
-                        }} />
-
-                        {/* Status bar */}
-                        <div class="absolute top-0 left-0 right-0 pt-3.5 px-7 flex justify-between items-center text-[13px] font-semibold z-20">
-                          <span class="tracking-tight">{horaCelular}</span>
-                          <span class="flex items-center gap-1.5">
-                            <SignalIcon />
-                            <WifiIcon />
-                            <BatteryIcon />
-                          </span>
-                        </div>
-
-                        {/* Candado */}
-                        <div class="absolute top-[56px] left-1/2 -translate-x-1/2 z-20 text-white/85">
-                          <svg viewBox="0 0 24 24" class="w-4 h-4 fill-current" aria-hidden="true">
-                            <path d="M12 1a5 5 0 00-5 5v3H5a2 2 0 00-2 2v10a2 2 0 002 2h14a2 2 0 002-2V11a2 2 0 00-2-2h-2V6a5 5 0 00-5-5zm-3 5a3 3 0 016 0v3H9V6z" />
-                          </svg>
-                        </div>
-
-                        {/* Fecha + Hora grande 10:20 */}
-                        <div class="absolute top-[80px] left-0 right-0 text-center z-20 px-3">
-                          <p class="text-[14px] font-medium text-white/90 capitalize tracking-tight">{lockDate}</p>
-                          <p
-                            class="text-[84px] font-thin leading-[0.92] tracking-[-0.05em] text-white mt-1 tabular-nums drop-shadow-[0_4px_24px_rgba(0,0,0,0.45)]"
-                            style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif' }}
-                          >
-                            {horaCelular}
-                          </p>
-                        </div>
-
-                        {/* Notificación de WhatsApp: BD — Supervivientes del parcial */}
-                        <button
-                          onClick={() => { setPhoneUnlocked(true); window.fx?.play?.('tecla'); }}
-                          class="absolute top-[45%] left-3 right-3 z-20 text-left p-3.5 rounded-[22px] bg-white/[0.12] backdrop-blur-2xl border border-white/[0.16] hover:bg-white/[0.18] active:scale-[0.98] transition-all shadow-xl"
-                        >
-                          <div class="flex gap-3 items-start">
-                            <div class="relative w-10 h-10 rounded-[12px] bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shrink-0 shadow-md">
-                              <svg viewBox="0 0 24 24" class="w-5 h-5 fill-white" aria-hidden="true">
-                                <path d="M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2z" />
-                              </svg>
-                              <span class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-[10px] font-bold text-white flex items-center justify-center shadow">
-                                {celular.mensajes_iniciales.length}
-                              </span>
-                            </div>
-                            <div class="flex-1 min-w-0">
-                              <div class="flex justify-between items-baseline gap-2">
-                                <p class="text-[13px] font-semibold text-white truncate">
-                                  {nombreGrupo}
-                                </p>
-                                <p class="text-[11px] text-white/60 shrink-0">ahora</p>
-                              </div>
-                              <p class="text-[12.5px] text-white/90 mt-0.5 leading-snug line-clamp-2">
-                                <span class="font-semibold text-emerald-300">{primerMensaje?.de || 'Diego'}:</span>{' '}
-                                {primerMensaje?.texto}
-                              </p>
-                              <p class="text-[10.5px] text-white/55 mt-1.5 font-medium">
-                                +{celular.mensajes_iniciales.length - 1} mensajes nuevos · Toca para abrir
-                              </p>
-                            </div>
-                          </div>
-                        </button>
-
-                        {/* Deslizador / Botón para abrir */}
-                        <div class="absolute bottom-[98px] left-5 right-5 z-20">
-                          <button
-                            onClick={() => { setPhoneUnlocked(true); window.fx?.play?.('tecla'); }}
-                            class="w-full py-2.5 px-4 rounded-full bg-white/[0.12] hover:bg-white/[0.2] border border-white/20 backdrop-blur-md flex items-center justify-center gap-2 text-[13px] font-medium text-white/95 transition-all group"
-                          >
-                            <span class="w-6 h-6 rounded-full bg-emerald-500/90 text-black flex items-center justify-center text-xs font-bold group-hover:translate-x-0.5 transition-transform">
-                              ›
-                            </span>
-                            <span>Deslizar para abrir chat</span>
-                          </button>
-                        </div>
-
-                        {/* Linterna + Cámara */}
-                        <div class="absolute bottom-6 left-6 right-6 flex justify-between z-20">
-                          <button
-                            type="button"
-                            class="w-11 h-11 rounded-full bg-black/45 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/90 hover:bg-black/65 transition-colors"
-                            aria-label="Linterna"
-                          >
-                            <FlashlightIcon />
-                          </button>
-                          <button
-                            type="button"
-                            class="w-11 h-11 rounded-full bg-black/45 backdrop-blur-md border border-white/15 flex items-center justify-center text-white/90 hover:bg-black/65 transition-colors"
-                            aria-label="Cámara"
-                          >
-                            <CameraIcon />
-                          </button>
-                        </div>
-
-                        {/* Home indicator */}
-                        <div class="absolute bottom-2 left-1/2 -translate-x-1/2 w-32 h-1 rounded-full bg-white/75 z-20" />
-                      </div>
-                    ) : (
-                      // ============ CHAT OSCURO (WhatsApp / iMessage) ============
-                      <div class="absolute inset-0 flex flex-col bg-[#0b141a] text-white">
-                        {/* Status bar */}
-                        <div class="pt-3.5 px-7 pb-1.5 flex justify-between items-center text-[13px] font-semibold bg-[#111b21] z-20 shrink-0">
-                          <span class="tracking-tight">{horaCelular}</span>
-                          <span class="flex items-center gap-1.5">
-                            <SignalIcon />
-                            <WifiIcon />
-                            <BatteryIcon />
-                          </span>
-                        </div>
-
-                        {/* Header del grupo */}
-                        <div class="px-2 py-2 flex items-center gap-1.5 bg-[#111b21] border-b border-white/[0.08] z-20 shrink-0">
-                          <button
-                            onClick={() => { setPhoneUnlocked(false); setPhoneReply(null); }}
-                            class="text-emerald-400 hover:text-emerald-300 w-8 h-8 flex items-center justify-center rounded-full"
-                            aria-label="Volver a pantalla de bloqueo"
-                          >
-                            <ChevronLeft />
-                          </button>
-                          <div class="w-9 h-9 rounded-full bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-xs font-bold shrink-0 shadow ring-1 ring-white/15">
-                            BD
-                          </div>
-                          <div class="flex-1 min-w-0 ml-1">
-                            <p class="text-[13px] font-semibold text-white truncate leading-tight">
-                              {nombreGrupo}
-                            </p>
-                            <p class="text-[11px] text-slate-400 truncate">
-                              Diego, Valeria, Tú
-                            </p>
-                          </div>
-                          <span class="text-slate-400 w-8 h-8 flex items-center justify-center">
-                            <VideoIcon />
-                          </span>
-                        </div>
-
-                        {/* Hilo de mensajes */}
-                        <div
-                          ref={msgContainerRef}
-                          class="flex-1 overflow-y-auto px-3 py-3 space-y-2"
-                          style={{
-                            backgroundImage:
-                              'radial-gradient(rgba(255,255,255,0.03) 1px, transparent 0)',
-                            backgroundSize: '18px 18px',
-                          }}
-                        >
-                          <div class="flex justify-center pb-1">
-                            <span class="px-3 py-0.5 rounded-full bg-[#182229] text-[10.5px] text-slate-400 border border-white/[0.05]">
-                              Hoy · {horaCelular}
-                            </span>
-                          </div>
-
-                          {celular.mensajes_iniciales.map((m, i) => (
-                            <div key={i} class="max-w-[84%]">
-                              <div class="px-3 py-2 rounded-2xl rounded-tl-sm bg-[#202c33] border border-white/[0.04] shadow-sm">
-                                <p class={`text-[11px] font-semibold mb-0.5 ${SENDER_COLORS[m.de] || 'text-amber-300'}`}>
-                                  {m.de}
-                                </p>
-                                <p class="text-[13px] text-slate-100 leading-snug">{m.texto}</p>
-                                <p class="text-[10px] text-slate-400 text-right mt-0.5">
-                                  {horasIniciales[i] || horaCelular}
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-
-                          {phoneReply && (
-                            <>
-                              {/* Burbuja del jugador */}
-                              <div class="max-w-[84%] ml-auto">
-                                <div class="px-3 py-2 rounded-2xl rounded-tr-sm bg-[#005c4b] border border-emerald-400/20 shadow-sm">
-                                  <p class="text-[13px] text-white leading-snug">{phoneReply.texto}</p>
-                                  <p class="text-[10px] text-emerald-200/80 text-right mt-0.5">
-                                    {horaCelular} ✓✓
-                                  </p>
-                                </div>
-                              </div>
-
-                              {/* Respuestas de los compañeros */}
-                              {phoneReply.respuesta.map((r, i) => (
-                                <div key={i} class="max-w-[84%]">
-                                  <div class="px-3 py-2 rounded-2xl rounded-tl-sm bg-[#202c33] border border-white/[0.04] shadow-sm">
-                                    <p class={`text-[11px] font-semibold mb-0.5 ${SENDER_COLORS[r.de] || 'text-amber-300'}`}>
-                                      {r.de}
-                                    </p>
-                                    <p class="text-[13px] text-slate-100 leading-snug">{r.texto}</p>
-                                    <p class="text-[10px] text-slate-400 text-right mt-0.5">10:21</p>
-                                  </div>
-                                </div>
-                              ))}
-
-                              {/* Aviso del docente */}
-                              <div class="pt-1.5">
-                                <div class="px-3.5 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-400/35 shadow-sm">
-                                  <p class="text-[10.5px] font-bold text-amber-300 uppercase tracking-wider mb-1">
-                                    📌 {celular.aviso_docente.de}
-                                  </p>
-                                  <p class="text-[12.5px] text-amber-50 leading-snug">
-                                    {celular.aviso_docente.texto}
-                                  </p>
-                                </div>
-                              </div>
-                            </>
-                          )}
-                        </div>
-
-                        {/* Zona inferior: opciones A/B/C o ir al ordenador */}
-                        <div class="px-2.5 pt-2 pb-5 bg-[#111b21] border-t border-white/[0.08] z-20 shrink-0">
-                          {!phoneReply ? (
-                            <div class="space-y-1.5">
-                              <p class="text-[10px] text-slate-400 px-1 uppercase tracking-wider font-semibold">
-                                Elige tu respuesta
-                              </p>
-                              {celular.opciones.map((op) => (
-                                <button
-                                  key={op.id}
-                                  onClick={() => { setPhoneReply(op); window.fx?.play?.('tecla'); }}
-                                  class="w-full text-left px-3 py-2 rounded-xl bg-[#202c33] hover:bg-[#005c4b]/70 border border-white/10 hover:border-emerald-400/40 text-[12.5px] text-slate-100 transition-colors leading-snug"
-                                >
-                                  <span class="inline-block font-mono font-bold text-emerald-400 mr-1.5">{op.id}.</span>
-                                  {op.texto}
-                                </button>
-                              ))}
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                closePhone();
-                                window.fx?.play?.('exito');
-                                window.dispatchEvent(new CustomEvent('nexus:monitor-click', { detail: { scenario: scenarioRef.current, duracion: 1000 } }));
-                              }}
-                              class="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors shadow-lg shadow-emerald-950/40"
-                            >
-                              Ir al ordenador →
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Home indicator */}
-                        <div class="absolute bottom-1.5 left-1/2 -translate-x-1/2 w-32 h-1 rounded-full bg-white/70 z-20 pointer-events-none" />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <PhoneOverlay
+              startUnlocked={false}
+              onClose={closePhone}
+              onGoToComputer={() => {
+                window.fx?.play?.('exito');
+                window.dispatchEvent(new CustomEvent('nexus:monitor-click', { detail: { scenario: scenarioRef.current, duracion: 1000 } }));
+              }}
+            />
           )}
 
           {/* === MODAL CUADERNO (Papel rayado limpio · 5 temas SQL + clave SELECTme) === */}

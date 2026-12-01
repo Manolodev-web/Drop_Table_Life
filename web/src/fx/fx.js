@@ -26,8 +26,9 @@
 
 // ───────────── Ajustes: toca aquí para afinar a oído ─────────────
 const MEZCLA = {
-  tecla: 1, notificacion: 1, ring: 1, pagina: 1, exito: 1,
-  error: 1, zoom: 1, sello: 1, logro: 1, ambiente: 1,
+  tecla: 1, notificacion: 1.6, ring: 2.2, pagina: 1.1, exito: 1.2,
+  error: 1.1, zoom: 1, sello: 1.1, logro: 1.2, ambiente: 0.6,
+  congelar: 1.2, escudo: 1.2,
 };
 const LS_CLAVE = 'nexus:fx';
 const VENTANA_DEDUPE = 0.15;   // s: ignora el mismo sonido repetido dentro de esta ventana
@@ -137,83 +138,118 @@ function rafaga({ tipo = 'blanco', t, dur = 0.03, v = 0.3, filtro = 'bandpass', 
   s.start(t, rnd(0, 2.4)); s.stop(t + dur + 0.05);
 }
 
-// ───────────── Sonidos ─────────────
+// ───────────── Sonidos (musicales y suaves) ─────────────
 const SONIDOS = {
-  // Clic suave de tecla mecánica / UI (con ligera variación para no sonar robótico)
+  // Clic seco de tecla mecánica / madera: "tock" redondo, sin siseo agudo
   tecla(t) {
-    const p = 1 + (Math.random() - 0.5) * 0.12;
-    rafaga({ t, dur: 0.022, v: 0.3, f: 3200 * p, q: 1.2 });
-    tono({ f: 170 * p, f2: 90 * p, t, a: 0.002, d: 0.035, v: 0.2 });
+    const p = 1 + (Math.random() - 0.5) * 0.08;
+    // Cuerpo grave (madera/plástico)
+    tono({ f: 220 * p, f2: 140 * p, t, a: 0.001, d: 0.035, v: 0.20, filtro: { tipo: 'lowpass', f: 700 } });
+    // Ataque medio (roce de tecla, sin agudos chirriantes)
+    rafaga({ tipo: 'marron', t, dur: 0.018, v: 0.11, filtro: 'bandpass', f: 1200 * p, q: 3, a: 0.001 });
   },
-  // Doble tono ascendente estilo mensajería
+
+  // Doble tono cristalino (iMessage / WhatsApp): senos limpios con armónico suave
   notificacion(t) {
-    [[987.77, 0], [1318.51, 0.13]].forEach(([f, dt]) => {
-      tono({ f, t: t + dt, a: 0.006, d: 0.32, v: 0.2 });
-      tono({ tipo: 'triangle', f: f * 2, t: t + dt, a: 0.004, d: 0.18, v: 0.045 });
+    [[987.77, 0], [1318.51, 0.14]].forEach(([f, dt]) => {
+      const t0 = t + dt;
+      // Fundamental limpia
+      tono({ f, t: t0, a: 0.004, d: 0.42, v: 0.13 });
+      // Octava abajo para dar cuerpo cálido
+      tono({ f: f / 2, t: t0, a: 0.006, d: 0.30, v: 0.045 });
+      // Armónico cristalino tenue (no chillón)
+      tono({ f: f * 2, t: t0, a: 0.004, d: 0.22, v: 0.028 });
     });
   },
-  // Dos zumbidos cortos del celular vibrando sobre madera
+
+  // Doble vibración audible en parlantes de laptop + tono corto de mensaje
   ring(t) {
     for (let k = 0; k < 2; k++) {
-      const t0 = t + k * 0.22, dur = 0.16;
-      const o = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
-      const am = ctx.createOscillator(), amg = ctx.createGain();
-      o.type = 'sawtooth'; o.frequency.value = 82;
-      lp.type = 'lowpass'; lp.frequency.value = 480;
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.linearRampToValueAtTime(0.26, t0 + 0.012);
-      g.gain.setValueAtTime(0.26, t0 + dur - 0.03);
-      g.gain.linearRampToValueAtTime(0.0001, t0 + dur);
-      am.frequency.value = 34; amg.gain.value = 0.07;
-      am.connect(amg); amg.connect(g.gain);
-      o.connect(lp); lp.connect(g); g.connect(salida);
-      o.start(t0); am.start(t0); o.stop(t0 + dur + 0.02); am.stop(t0 + dur + 0.02);
-      for (let j = 0; j < 4; j++) {
-        rafaga({ t: t0 + 0.01 + j * 0.035 + Math.random() * 0.01, dur: 0.02, v: 0.1, f: rnd(1400, 2000), q: 2 });
-      }
+      const t0 = t + k * 0.30, dur = 0.24;
+      // Frecuencias audibles en cualquier laptop (195 Hz + armónicos 390 Hz y 585 Hz)
+      tono({ f: 195, t: t0, a: 0.015, d: dur - 0.015, v: 0.32, tipo: 'triangle', filtro: { tipo: 'lowpass', f: 900 } });
+      tono({ f: 390, t: t0, a: 0.015, d: dur - 0.015, v: 0.16, tipo: 'sine', filtro: { tipo: 'lowpass', f: 1200 } });
+      tono({ f: 585, t: t0, a: 0.01, d: dur * 0.7, v: 0.08, tipo: 'sine' });
+      rafaga({ tipo: 'marron', t: t0, dur: 0.03, v: 0.12, filtro: 'bandpass', f: 650, q: 1.2, a: 0.002 });
     }
+    // Doble ding cristalino de mensaje entrante justo al terminar la vibración
+    tono({ f: 987.77, t: t + 0.58, a: 0.004, d: 0.28, v: 0.18 });
+    tono({ f: 1318.51, t: t + 0.70, a: 0.004, d: 0.36, v: 0.18 });
   },
-  // Papel pasando de página
+
+  // Papel pasando de página: sedoso, sin agudos ásperos
   pagina(t) {
-    rafaga({ tipo: 'rosa', t, dur: 0.26, v: 0.16, f: 1800, f2: 5200, q: 0.7, a: 0.05 });
-    rafaga({ t: t + 0.12, dur: 0.12, v: 0.06, filtro: 'highpass', f: 4500, q: 0.5, a: 0.02 });
-    for (let j = 0; j < 3; j++) {
-      rafaga({ t: t + 0.05 + j * 0.06 + Math.random() * 0.02, dur: 0.012, v: 0.07, f: rnd(2600, 4400), q: 3 });
+    rafaga({ tipo: 'rosa', t, dur: 0.22, v: 0.10, filtro: 'bandpass', f: 1400, f2: 3800, q: 0.6, a: 0.04 });
+    rafaga({ t: t + 0.10, dur: 0.09, v: 0.035, filtro: 'bandpass', f: 2200, q: 1.5, a: 0.015 });
+    for (let j = 0; j < 2; j++) {
+      rafaga({
+        t: t + 0.04 + j * 0.07 + Math.random() * 0.02,
+        dur: 0.010, v: 0.035, f: 2400 + Math.random() * 700, q: 2.5,
+      });
     }
   },
-  // Acorde ascendente (do mayor) al aprobar
-  exito(t) {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-      const t0 = t + i * 0.075;
-      tono({ f, t: t0, a: 0.01, d: 0.9 - i * 0.08, v: 0.16 });
-      tono({ tipo: 'triangle', f: f * 2, t: t0, a: 0.01, d: 0.35, v: 0.04 });
+
+  // Acorde ascendente limpio (sube de tono con cada racha consecutiva)
+  exito(t, opts = {}) {
+    const semitonos = Math.min(Math.max((opts.racha || 1) - 1, 0), 6);
+    const mult = Math.pow(2, semitonos / 12);
+    const notas = [523.25, 659.25, 783.99, 1046.5].map((f) => f * mult);
+    notas.forEach((f, i) => {
+      const t0 = t + i * 0.08;
+      tono({ f, t: t0, a: 0.008, d: 0.90 - i * 0.08, v: 0.13 });
+      tono({ f: f * 2, t: t0, a: 0.006, d: 0.40 - i * 0.04, v: 0.040 });
+      rafaga({ t: t0, dur: 0.014, v: 0.018, filtro: 'bandpass', f: 1800, q: 3 });
     });
-    [523.25, 659.25, 783.99].forEach((f) => tono({ f, t: t + 0.3, a: 0.03, d: 1.1, v: 0.06 }));
-    rafaga({ t: t + 0.3, dur: 0.4, v: 0.025, filtro: 'highpass', f: 6000, q: 0.5, a: 0.05 });
+    [523.25 * mult, 659.25 * mult, 783.99 * mult].forEach((f) => {
+      tono({ f, t: t + 0.32, a: 0.03, d: 1.05, v: 0.045 });
+    });
   },
-  // Tono grave y suave, descendente (no agresivo)
+
+  // Efecto cristalino de hielo (Tiempo Muerto)
+  congelar(t) {
+    [1567.98, 1318.51, 1046.5, 1760].forEach((f, i) => {
+      tono({ f, t: t + i * 0.06, a: 0.005, d: 0.45, v: 0.14 });
+    });
+  },
+
+  // Escudo de sintaxis absorbiendo un error
+  escudo(t) {
+    tono({ tipo: 'triangle', f: 440, f2: 660, t, a: 0.005, d: 0.25, v: 0.18 });
+    tono({ f: 880, t: t + 0.08, a: 0.005, d: 0.30, v: 0.12 });
+  },
+
+  // Dos notas descendentes suaves (G4 → E4), amables y no estridentes
   error(t) {
-    tono({ f: 220, f2: 146.83, t, a: 0.012, d: 0.32, v: 0.2, filtro: { tipo: 'lowpass', f: 700 } });
-    tono({ tipo: 'triangle', f: 110, f2: 92, t: t + 0.02, a: 0.01, d: 0.28, v: 0.1 });
+    const notas = [392.00, 329.63];
+    notas.forEach((f, i) => {
+      const t0 = t + i * 0.16;
+      // Fundamental triangular (suave, redondeada)
+      tono({ tipo: 'triangle', f, t: t0, a: 0.008, d: 0.34, v: 0.16, filtro: { tipo: 'lowpass', f: 1800 } });
+      // Cuerpo seno para calidez
+      tono({ f, t: t0, a: 0.006, d: 0.30, v: 0.07 });
+    });
   },
+
   // Whoosh ligero; dura lo mismo que el movimiento de cámara (opts.duracion en ms)
   zoom(t, o = {}) {
     const dur = clamp((o.duracion ?? 1000) / 1000, 0.35, 3, 1);
-    rafaga({ tipo: 'rosa', t, dur, v: 0.2, f: 260, f2: 2400, q: 0.8, a: dur * 0.5 });
-    tono({ f: 70, f2: 190, t, a: dur * 0.3, d: dur * 0.7, v: 0.1 });
-    tono({ f: 140, f2: 90, t: t + dur * 0.92, a: 0.01, d: 0.18, v: 0.07 }); // asentamiento al llegar
+    rafaga({ tipo: 'rosa', t, dur, v: 0.14, filtro: 'bandpass', f: 220, f2: 1800, q: 0.8, a: dur * 0.55 });
+    tono({ f: 65, f2: 150, t, a: dur * 0.35, d: dur * 0.65, v: 0.07, filtro: { tipo: 'lowpass', f: 420 } });
+    tono({ f: 130, f2: 85, t: t + dur * 0.93, a: 0.008, d: 0.15, v: 0.05 });
   },
-  // Golpe de sello sobre papel
+
+  // Golpe de sello sobre papel: "pon" grave y seco, sin agudos
   sello(t) {
-    tono({ f: 120, f2: 48, t, a: 0.002, d: 0.16, v: 0.32 });
-    rafaga({ t, dur: 0.07, v: 0.2, filtro: 'lowpass', f: 900, q: 0.8 });
-    rafaga({ t: t + 0.005, dur: 0.03, v: 0.1, f: 2800, q: 1 });
+    tono({ f: 110, f2: 48, t, a: 0.002, d: 0.14, v: 0.26, filtro: { tipo: 'lowpass', f: 500 } });
+    rafaga({ tipo: 'marron', t, dur: 0.05, v: 0.13, filtro: 'lowpass', f: 600, q: 0.8 });
   },
-  // Destello de logro
+
+  // Destello de logro: brillo cristalino pero suave (no perfora el oído)
   logro(t) {
-    [[1046.5, 0], [1318.51, 0.09], [1567.98, 0.18], [2093, 0.27]].forEach(([f, dt]) => {
-      tono({ f, t: t + dt, a: 0.006, d: 0.55, v: 0.12 });
-      tono({ tipo: 'triangle', f: f / 2, t: t + dt, a: 0.008, d: 0.3, v: 0.045 });
+    [[1046.5, 0], [1318.51, 0.08], [1567.98, 0.16], [2093.0, 0.24]].forEach(([f, dt]) => {
+      const t0 = t + dt;
+      tono({ f, t: t0, a: 0.005, d: 0.52, v: 0.085 });
+      tono({ tipo: 'triangle', f: f / 2, t: t0, a: 0.006, d: 0.32, v: 0.030 });
     });
   },
 };
@@ -274,51 +310,88 @@ function capa(tipo, filtro, f, q, nivel, ag) {
   return s;
 }
 
+// AULA · sin ruido blanco: solo un pulso sub-bass casi imperceptible (~ -32 dB)
+// más eventos esporádicos muy suaves (hojas, pasos lejanos).
 function montarAula(ag, nodos, timers) {
-  nodos.push(capa('marron', 'lowpass', 380, 0.7, 0.06, ag));
-  nodos.push(capa('rosa', 'bandpass', 1300, 0.5, 0.008, ag));
+  // Aire acondicionado distante (55 Hz, casi inaudible pero cálido)
   const hum = ctx.createOscillator(), hg = ctx.createGain();
-  hum.type = 'sine'; hum.frequency.value = 118; hg.gain.value = 0.004;
+  hum.type = 'sine'; hum.frequency.value = 55;
+  hg.gain.value = 0.014;
   hum.connect(hg); hg.connect(ag); hum.start(); nodos.push(hum);
-  const evento = () => {
+
+  // Segundo armónico (110 Hz) muy tenue para evitar sensación de "tono puro"
+  const hum2 = ctx.createOscillator(), hg2 = ctx.createGain();
+  hum2.type = 'sine'; hum2.frequency.value = 110;
+  hg2.gain.value = 0.004;
+  hum2.connect(hg2); hg2.connect(ag); hum2.start(); nodos.push(hum2);
+
+  // Progresión cálida Lo-Fi Rhodes (Fmaj7 → Em7 → Dm7 → Cmaj7) muy suave para estudiar
+  const acordes = [
+    [174.61, 220.00, 261.63, 329.63], // Fmaj7
+    [164.81, 196.00, 246.94, 293.66], // Em7
+    [146.83, 174.61, 220.00, 261.63], // Dm7
+    [130.81, 164.81, 196.00, 246.94], // Cmaj7
+  ];
+  let idxAcorde = 0;
+  const tocarAcordeLofi = () => {
     if (!amb || amb.ag !== ag) return;
     salida = ag;
-    const t = ctx.currentTime + 0.02;
-    if (Math.random() < 0.55) {
-      rafaga({ tipo: 'rosa', t, dur: rnd(0.12, 0.25), v: rnd(0.02, 0.04), f: rnd(1800, 2800), q: 0.8, a: 0.03 });
-    } else {
-      const d = rnd(0.7, 1.3);
-      rafaga({ tipo: 'rosa', t, dur: d, v: 0.014, f: 520, q: 2, a: d * 0.4 });
-      rafaga({ tipo: 'rosa', t, dur: d, v: 0.008, f: 1500, q: 2.5, a: d * 0.4 });
-    }
-    timers.push(setTimeout(evento, rnd(5000, 12000)));
+    const t = ctx.currentTime + 0.05;
+    const notas = acordes[idxAcorde % acordes.length];
+    idxAcorde += 1;
+    notas.forEach((f, i) => {
+      tono({
+        tipo: 'triangle',
+        f,
+        t: t + i * 0.04,
+        a: 0.35,
+        d: 3.4,
+        v: 0.022,
+        filtro: { tipo: 'lowpass', f: 950 },
+      });
+    });
   };
-  timers.push(setTimeout(evento, rnd(2500, 6000)));
+  tocarAcordeLofi();
+  timers.push(setInterval(tocarAcordeLofi, 4200));
 }
 
+// LLUVIA · cálida y lejana: sin highpass agudo, con más cuerpo grave
 function montarLluvia(ag, nodos, timers) {
-  nodos.push(capa('rosa', 'bandpass', 4200, 0.35, 0.075, ag));
-  nodos.push(capa('marron', 'lowpass', 280, 0.7, 0.05, ag));
-  nodos.push(capa('rosa', 'highpass', 7000, 0.5, 0.01, ag));
+  // Cuerpo cálido principal (rosa con lowpass bajo = lluvia suave)
+  nodos.push(capa('rosa', 'lowpass', 850, 0.5, 0.045, ag));
+  // Retumbe grave (marron lowpass = trueno lejano)
+  nodos.push(capa('marron', 'lowpass', 300, 0.6, 0.045, ag));
+  // Textura media sutil (sin pasar de ~2 kHz para no silbar)
+  nodos.push(capa('rosa', 'bandpass', 2200, 1.1, 0.010, ag));
+
   const gotas = () => {
     if (!amb || amb.ag !== ag) return;
     salida = ag;
-    const n = Math.round(rnd(5, 11));
+    const n = Math.round(rnd(2, 5));
     for (let i = 0; i < n; i++) {
-      rafaga({ t: ctx.currentTime + rnd(0.01, 0.34), dur: 0.012, v: rnd(0.012, 0.04), f: rnd(2600, 6200), q: 3, a: 0.001 });
+      rafaga({
+        t: ctx.currentTime + rnd(0.05, 0.4),
+        dur: 0.016, v: rnd(0.008, 0.020),
+        filtro: 'bandpass', f: rnd(1800, 3200), q: 3, a: 0.002,
+      });
     }
-    if (Math.random() < 0.18) { // gota más gruesa en el cristal
-      rafaga({ tipo: 'rosa', t: ctx.currentTime + rnd(0.01, 0.3), dur: 0.05, v: 0.05, f: rnd(700, 1100), q: 4, a: 0.002 });
+    if (Math.random() < 0.15) {
+      // Gota gruesa en el cristal (más cálida, marrón, sin chirrido)
+      rafaga({
+        tipo: 'marron', t: ctx.currentTime + rnd(0.02, 0.3),
+        dur: 0.045, v: 0.028,
+        filtro: 'bandpass', f: rnd(600, 900), q: 3, a: 0.002,
+      });
     }
   };
-  timers.push(setInterval(gotas, 350));
+  timers.push(setInterval(gotas, 500));
 }
 
 function pararAmbiente() {
   if (!amb) return;
   const a = amb;
   amb = null;
-  a.timers.forEach((id) => clearTimeout(id));
+  a.timers.forEach((id) => { clearTimeout(id); clearInterval(id); });
   try { a.ag.gain.cancelScheduledValues(ctx.currentTime); a.ag.gain.setTargetAtTime(0, ctx.currentTime, 0.25); } catch { /* ignorar */ }
   setTimeout(() => {
     a.nodos.forEach((n) => { try { n.stop(); } catch { /* ya parado */ } });
@@ -343,7 +416,7 @@ function iniciarAmbiente(nombre) {
 function ambiente(escenario, nivel) {
   const nombre = normalizar(escenario);
   if (nivel !== undefined) estado.ambNivel = clamp(Number(nivel), 0, 2);
-  estado.ambiente = nombre; // se recuerda aunque aún no haya gesto del usuario o esté en silencio
+  estado.ambiente = nombre;
   if (nombre === null) pararAmbiente(); else iniciarAmbiente(nombre);
   return nombre;
 }
@@ -388,7 +461,7 @@ const activas = new WeakMap(); // el -> Animation
 function resolverEl(x) {
   if (!x) return null;
   if (typeof x === 'string') return BROWSER ? document.querySelector(x) : null;
-  if (typeof x === 'object' && 'current' in x) return x.current; // refs de Preact/React
+  if (typeof x === 'object' && 'current' in x) return x.current;
   return x;
 }
 
@@ -409,7 +482,7 @@ function animar(nombre, elemento, opts = {}) {
   const prev = recientes.get(nombre);
   if (prev && ahora - prev.t < COALESCENCIA_ANIM) {
     if (prev.el === el) return prev.promesa;
-    conSonido = false; // otro elemento, mismo evento: anima pero no dupliques el sonido
+    conSonido = false;
   }
   if (conSonido) play(cfg.sonido, { retraso: dur * cfg.impacto });
 

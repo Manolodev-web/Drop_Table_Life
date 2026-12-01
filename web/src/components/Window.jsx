@@ -1,10 +1,13 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
 
+const MENUBAR_H = 28;
+
 export default function Window({
   appId,
   title,
   isActive,
   zIndex,
+  scenario = 1,
   onClose,
   onFocus,
   onMinimize,
@@ -19,6 +22,8 @@ export default function Window({
   const dragOffset = useRef({ x: 0, y: 0 });
   const windowRef = useRef(null);
 
+  const isLight = scenario === 1;
+
   const handleTitleMouseDown = (e) => {
     if (e.target.closest('.window-controls')) return;
     onFocus?.();
@@ -32,7 +37,7 @@ export default function Window({
     if (!isDragging) return;
     const move = (e) => {
       const nextX = e.clientX - dragOffset.current.x;
-      const nextY = Math.max(32, e.clientY - dragOffset.current.y);
+      const nextY = Math.max(MENUBAR_H, e.clientY - dragOffset.current.y);
       setPos({ x: nextX, y: nextY });
     };
     const up = () => setIsDragging(false);
@@ -45,89 +50,88 @@ export default function Window({
   }, [isDragging]);
 
   const style = maximized
-    ? { left: 14, right: 14, top: 36, bottom: 82, width: 'auto', height: 'auto', zIndex }
+    ? { left: 8, right: 8, top: MENUBAR_H + 6, bottom: 78, width: 'auto', height: 'auto', zIndex }
     : { left: pos.x, top: pos.y, width: size.w, height: size.h, zIndex };
+
+  const containerClass = isLight
+    ? `window-enter absolute max-w-[95vw] max-h-[86vh] flex flex-col overflow-hidden rounded-2xl light-glass transition-shadow duration-150 ${
+        isActive
+          ? 'shadow-[0_30px_70px_-15px_rgba(0,0,0,0.5),0_0_0_1px_rgba(0,0,0,0.08)]'
+          : 'shadow-[0_20px_50px_-12px_rgba(0,0,0,0.4),0_0_0_1px_rgba(0,0,0,0.06)]'
+      }`
+    : `window-enter absolute max-w-[95vw] max-h-[86vh] flex flex-col overflow-hidden rounded-[10px] bg-[#1e1e1e]/85 backdrop-blur-2xl backdrop-saturate-150 border transition-shadow duration-150 ${
+        isActive
+          ? 'border-white/[0.12] shadow-[0_24px_64px_-8px_rgba(0,0,0,0.65),0_0_0_0.5px_rgba(0,0,0,0.75)]'
+          : 'border-white/[0.08] shadow-[0_10px_30px_-6px_rgba(0,0,0,0.5),0_0_0_0.5px_rgba(0,0,0,0.65)]'
+      }`;
+
+  // Semáforo: gris cuando la ventana está inactiva; recupera color al hover del grupo
+  const lightBase =
+    'w-3 h-3 rounded-full flex items-center justify-center border border-black/[0.14] transition-colors';
 
   return (
     <div
       ref={windowRef}
       onMouseDown={() => onFocus?.()}
-      class={`window-enter absolute max-w-[95vw] max-h-[86vh] flex flex-col overflow-hidden rounded-[14px] backdrop-blur-2xl bg-[#111520]/88 transition-shadow duration-150 ${
-        isActive
-          ? 'border border-white/[0.16] ring-1 ring-inset ring-white/[0.06] shadow-[0_26px_70px_-14px_rgba(0,0,0,0.82),0_0_0_1px_rgba(0,0,0,0.45)]'
-          : 'border border-white/[0.09] shadow-[0_14px_38px_-10px_rgba(0,0,0,0.6)] opacity-[0.96]'
-      }`}
+      class={containerClass}
       style={style}
     >
-      {/* Barra de título macOS */}
+      {/* Barra de título */}
       <div
         onMouseDown={handleTitleMouseDown}
         onDblClick={() => setMaximized((m) => !m)}
-        class={`relative h-9 flex items-center justify-between px-3.5 cursor-default select-none shrink-0 border-b transition-colors ${
-          isActive
-            ? 'bg-gradient-to-b from-white/[0.07] to-white/[0.02] border-white/[0.09]'
-            : 'bg-white/[0.02] border-white/[0.06]'
+        class={`relative flex items-center px-[13px] cursor-default select-none shrink-0 ${
+          isLight
+            ? 'h-11 border-b border-black/[0.06]'
+            : `h-7 border-b border-black/40 ${
+                isActive ? 'bg-[#2d2d2f]/80' : 'bg-[#252527]/80'
+              }`
         }`}
       >
-        {/* Semáforos macOS precisos */}
+        {/* Semáforos */}
         <div class="group/tl flex items-center gap-2 window-controls z-10">
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose?.();
-            }}
-            class={`w-3 h-3 rounded-full flex items-center justify-center border transition-colors ${
-              isActive
-                ? 'bg-[#ff5f57] border-[#e0443e]/70 hover:bg-[#ff6e66]'
-                : 'bg-white/15 border-white/10 group-hover/tl:bg-[#ff5f57] group-hover/tl:border-[#e0443e]/70'
+            onClick={(e) => { e.stopPropagation(); onClose?.(); }}
+            class={`${lightBase} ${
+              isActive ? 'bg-[#ff5f57]' : 'bg-white/20 group-hover/tl:bg-[#ff5f57]'
             }`}
             title="Cerrar"
             aria-label="Cerrar ventana"
           >
-            <svg class="traffic-glyph w-2 h-2 text-[#4d0000]" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <svg class="traffic-glyph w-[8px] h-[8px] text-[#4d0000]" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
               <path d="M2.5 2.5l5 5M7.5 2.5l-5 5" />
             </svg>
           </button>
 
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onMinimize?.();
-            }}
-            class={`w-3 h-3 rounded-full flex items-center justify-center border transition-colors ${
-              isActive
-                ? 'bg-[#febc2e] border-[#d89e24]/70 hover:bg-[#ffc646]'
-                : 'bg-white/15 border-white/10 group-hover/tl:bg-[#febc2e] group-hover/tl:border-[#d89e24]/70'
+            onClick={(e) => { e.stopPropagation(); onMinimize?.(); }}
+            class={`${lightBase} ${
+              isActive ? 'bg-[#febc2e]' : 'bg-white/20 group-hover/tl:bg-[#febc2e]'
             }`}
             title="Minimizar"
             aria-label="Minimizar ventana"
           >
-            <svg class="traffic-glyph w-2 h-2 text-[#5c3c00]" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <svg class="traffic-glyph w-[8px] h-[8px] text-[#5c3c00]" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
               <path d="M2 5h6" />
             </svg>
           </button>
 
           <button
             type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setMaximized((m) => !m);
-            }}
-            class={`w-3 h-3 rounded-full flex items-center justify-center border transition-colors ${
-              isActive
-                ? 'bg-[#28c840] border-[#1aab29]/70 hover:bg-[#34d64c]'
-                : 'bg-white/15 border-white/10 group-hover/tl:bg-[#28c840] group-hover/tl:border-[#1aab29]/70'
+            onClick={(e) => { e.stopPropagation(); setMaximized((m) => !m); }}
+            class={`${lightBase} ${
+              isActive ? 'bg-[#28c840]' : 'bg-white/20 group-hover/tl:bg-[#28c840]'
             }`}
             title={maximized ? 'Restaurar' : 'Maximizar'}
             aria-label={maximized ? 'Restaurar ventana' : 'Maximizar ventana'}
           >
-            <svg class="traffic-glyph w-2 h-2 text-[#004d0f]" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <svg class="traffic-glyph w-[8px] h-[8px] text-[#004d0f]" viewBox="0 0 10 10" fill="currentColor">
               {maximized ? (
-                <path d="M3 7l4-4M4.5 7H3V5.5M5.5 3H7v1.5" />
+                <path d="M5.4 5.4H2V2zM4.6 4.6H8V8z" />
               ) : (
-                <path d="M2.5 5h5M5 2.5v5" />
+                <path d="M2 2h3.4L2 5.4zM8 8H4.6L8 4.6z" />
               )}
             </svg>
           </button>
@@ -135,18 +139,18 @@ export default function Window({
 
         {/* Título centrado */}
         <span
-          class={`text-[12.5px] font-medium tracking-[-0.01em] absolute left-1/2 -translate-x-1/2 pointer-events-none truncate max-w-[60%] ${
-            isActive ? 'text-slate-200' : 'text-slate-400'
+          class={`text-[13px] font-medium tracking-[-0.01em] absolute left-1/2 -translate-x-1/2 pointer-events-none truncate max-w-[60%] ${
+            isLight
+              ? isActive ? 'text-neutral-600' : 'text-neutral-400'
+              : isActive ? 'text-white/[0.85]' : 'text-white/[0.45]'
           }`}
         >
           {title}
         </span>
-
-        <div class="w-14" />
       </div>
 
       {/* Contenido */}
-      <div class="flex-1 overflow-auto bg-[#0b0e16]/55">
+      <div class={`flex-1 overflow-auto ${isLight ? 'light-scroll' : ''}`}>
         {children}
       </div>
     </div>
