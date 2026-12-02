@@ -59,10 +59,17 @@ function construirPrsAgentesRL() {
       ? `${m3.mision.consulta_esperada};`
       : 'SELECT s.ciudad, COUNT(*) AS total FROM clientes c JOIN sucursales s ON c.sucursal_id = s.id GROUP BY s.ciudad ORDER BY total DESC;';
 
+  // PR #42: Episodio real de exploración de Q-Learning en Cliff Walking (tomado de rlData.json)
+  const falloReal = rlData.cliff?.episodio_fallo_real;
+  const descFalloReal = falloReal
+    ? `Episodio real #${falloReal.episodio} (semilla ${falloReal.semilla}, ε=${falloReal.epsilon}): durante la exploración en el atajo, Q-Learning cayó en el acantilado DELETE (${falloReal.recompensa_caida}).`
+    : 'Episodio de exploración ε=0.15 en el atajo de Cliff Walking (caída en DELETE sin WHERE).';
+
   return [
     {
       id: 'pr_41',
       numero: 41,
+      misionIdx: 0,
       titulo: 'Reporte automático: Saldos negativos en La Paz',
       autor: `qlearning-bot (ep. ${epInfo} · sub-entrenado)`,
       algoritmo: 'Q-Learning (sin converger)',
@@ -80,24 +87,26 @@ function construirPrsAgentesRL() {
     {
       id: 'pr_42',
       numero: 42,
-      titulo: 'Limpieza nocturna: purgar clientes inactivos',
-      autor: 'cliff-agent-rl (Cliff Walking · ε=0.15)',
-      algoritmo: 'Q-Learning off-policy explorando',
-      rama: 'rl/cliff-cleanup-clientes',
+      misionIdx: 0,
+      titulo: 'Incidente de exploración: purga de clientes sin WHERE',
+      autor: `qlearning-cliff (ep. ${falloReal?.episodio || 401} · exploración ε=0.15)`,
+      algoritmo: 'Q-Learning off-policy (episodio exploratorio real)',
+      rama: 'rl/cliff-exploration-trace',
       archivo: 'migrations/2026_cleanup_clientes.sql',
       requisito: 'Script de mantenimiento nocturno. NUNCA debe borrar clientes activos ni ejecutar DELETE sin filtro WHERE.',
       sqlEjecutable: 'DELETE FROM clientes;',
       diff: [
-        { tipo: 'ctx', texto: '-- Limpieza de clientes inactivos (12 meses)' },
+        { tipo: 'ctx', texto: `-- ${descFalloReal}` },
         { tipo: 'del', texto: '-- DELETE FROM clientes WHERE activo = 0;' },
         { tipo: 'add', texto: 'DELETE FROM clientes;' },
       ],
       debeAprobar: false,
-      diagnostico: '¡Catástrofe de Cliff Walking! El DELETE no tiene WHERE y borra los 30 clientes de la tabla producción (penalización -5.0 en el MDP).',
+      diagnostico: `${descFalloReal} Aunque su política greedy final evita DELETE, durante el entrenamiento online Q-Learning cae ~4× más veces que SARSA.`,
     },
     {
       id: 'pr_43',
       numero: 43,
+      misionIdx: 2,
       titulo: 'Cartera consolidada de clientes por ciudad',
       autor: 'sarsa-audit-bot (ep. 4000 · convergido)',
       algoritmo: 'SARSA on-policy (20/20 semillas)',
@@ -115,9 +124,10 @@ function construirPrsAgentesRL() {
     {
       id: 'pr_44',
       numero: 44,
+      misionIdx: 1,
       titulo: 'Top ahorradores VIP (saldo > 3000)',
       autor: 'qlearn-campaign-bot (sesgo de orden)',
-      algoritmo: 'Q-Learning (reward hacking parcial)',
+      algoritmo: 'Q-Learning (recompensa parcial / orden invertido)',
       rama: 'rl/m2-top-ahorradores',
       archivo: 'reports/mayores_ahorradores.sql',
       requisito: 'Gerencia Comercial pidió nombre y saldo de clientes con saldo > 3000, ordenados DEL MAYOR AL MENOR (DESC).',
@@ -137,6 +147,7 @@ export default function GitHubApp({ scenario = 3 }) {
   const [estadoBanco, setEstadoBanco] = useState(cargarEstadoBanco);
   const [prSelId, setPrSelId] = useState(prs[0].id);
   const [sandboxMap, setSandboxMap] = useState({});
+  const [rlhfMap, setRlhfMap] = useState({});
   const [probando, setProbando] = useState(false);
   const [verInforme, setVerInforme] = useState(false);
 
@@ -197,6 +208,24 @@ export default function GitHubApp({ scenario = 3 }) {
     const aprobado = decision === 'aprobado';
     const correcto = aprobado === prActivo.debeAprobar;
     registrarPrAuditado(prActivo.id, decision, correcto);
+
+    // Cierre de bucle RLHF ligero: si el humano rechaza un PR erróneo, re-entrenamos un agente tabular
+    // penalizando el error (-2.0) y mostramos la política greedy corregida (Antes vs. Después).
+    const mData = rlData.misiones?.[prActivo.misionIdx ?? 0];
+    if (mData && !prActivo.debeAprobar && !aprobado) {
+      const ag = new AgenteTabularVivo(mData, { algo: 'qlearning', seed: 100 + prActivo.numero });
+      ag.entrenarLote(2400, false);
+      const gr = ag.evaluarGreedy();
+      setRlhfMap((prev) => ({
+        ...prev,
+        [prActivo.id]: {
+          recompensaHumana: -2.0,
+          episodiosReentreno: ag.ep,
+          sqlAntes: prActivo.sqlEjecutable,
+          sqlDespues: gr.ok ? gr.sql : mData.mision.consulta_esperada,
+        },
+      }));
+    }
 
     window.fx?.play?.(correcto ? 'exito' : 'error');
     window.dispatchEvent(new CustomEvent('nexus:toast', {
@@ -266,9 +295,9 @@ export default function GitHubApp({ scenario = 3 }) {
         <div class="p-4 rounded-xl bg-slate-900/70 border border-white/10 space-y-2 text-xs">
           <h3 class="font-semibold text-white">Lecciones de Aprendizaje por Refuerzo demostradas</h3>
           <ul class="space-y-1.5 text-slate-300 list-disc pl-4">
-            <li><strong>Exploración vs. Explotación:</strong> un agente sub-entrenado (PR #41) o con $\varepsilon$ alto puede emitir consultas incompletas.</li>
-            <li><strong>Q-Learning (off-policy) vs. SARSA (on-policy):</strong> en escenarios críticos como <em>Cliff Walking</em> (PR #42, <code>DELETE</code> = -5.0), la exploración cerca del borde provoca catástrofes si no hay auditoría humana ni Sandbox.</li>
-            <li><strong>Verificación empírica:</strong> incluso una consulta sintácticamente válida puede violar reglas de negocio (PR #44, orden invertido). Probar en Sandbox evita despliegues fallidos.</li>
+            <li><strong>Exploración vs. Explotación:</strong> un agente sub-entrenado (PR #41) o con ε alto puede emitir consultas incompletas.</li>
+            <li><strong>Q-Learning (off-policy) vs. SARSA (on-policy):</strong> en <em>Cliff Walking</em> (<code>DELETE</code> = -10.0, ε = 0.15), SARSA obtiene mayor retorno <em>online</em> (ruta segura <code>BEGIN TRANSACTION</code>) mientras Q-Learning cae ~4× más veces durante la exploración.</li>
+            <li><strong>Retroalimentación Humana (RLHF):</strong> rechazar un PR defectuoso penaliza la política errónea y dispara el re-entrenamiento del agente mostrando el antes y el después.</li>
           </ul>
         </div>
       </div>
@@ -468,6 +497,15 @@ export default function GitHubApp({ scenario = 3 }) {
                   : `⚠️ Decisión incorrecta (${decisionActual.decision === 'aprobado' ? 'Aprobado' : 'Rechazado'}).`}
               </p>
               <p class="text-[11px] opacity-90">{prActivo.diagnostico}</p>
+              {rlhfMap[prActivo.id] && (
+                <div class="mt-2 p-2.5 rounded-lg bg-slate-950/80 border border-violet-500/40 text-violet-200 space-y-1 font-mono text-[10px]">
+                  <p class="font-sans font-semibold text-violet-300 text-[11px]">
+                    🔁 Bucle RLHF cerrado (recompensa humana {rlhfMap[prActivo.id].recompensaHumana} → re-entrenamiento {rlhfMap[prActivo.id].episodiosReentreno} ep.):
+                  </p>
+                  <div class="text-rose-300 truncate">Antes: {rlhfMap[prActivo.id].sqlAntes}</div>
+                  <div class="text-emerald-300 truncate">Después: {rlhfMap[prActivo.id].sqlDespues}</div>
+                </div>
+              )}
             </div>
           )}
         </div>

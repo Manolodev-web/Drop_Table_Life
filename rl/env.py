@@ -435,6 +435,67 @@ class BancoTabular:
         return self.s, COSTO_PASO, self.t >= MAX_PASOS, False
 
 
+class BancoCliffSQL:
+    """Escenario Cliff Walking SQL (Sutton & Barto, Ejemplo 6.6) en cuadrícula 4x8.
+
+    - Inicio: (fila=3, col=0) [Consulta borrador]
+    - Meta:   (fila=3, col=7) [Reporte validado en producción] (+1.0, terminal)
+    - Acantilado DELETE sin WHERE: (fila=3, col=1..6) (-10.0 y reinicia a (3, 0))
+    - Acciones: 0=SUBIR (modo transacción/sandbox), 1=DERECHA (avanzar cláusula),
+                2=BAJAR (atajo directo a prod), 3=IZQUIERDA (rollback paso)
+    - Costo por paso: -0.05; Timeout en max_pasos=60: penalización -1.0.
+
+    Bajo exploración constante (eps=0.15):
+      * Q-Learning (off-policy) aprende el atajo bordeando DELETE (mejor retorno greedy),
+        pero cae frecuentemente al precipicio durante entrenamiento (menor retorno online).
+      * SARSA (on-policy) aprende la ruta segura superior alejada de DELETE (mayor retorno online).
+    """
+
+    FILAS = 4
+    COLS = 8
+    N_ESTADOS = FILAS * COLS
+    N_ACCIONES = 4
+    ACCIONES = ["BEGIN TRANSACTION (↑)", "AVANZAR CLÁUSULA (→)", "ATAJO PROD (↓)", "ROLLBACK (←)"]
+    INICIO = (3, 0)
+    META = (3, 7)
+    MAX_PASOS = 60
+
+    def reset(self):
+        self.pos = self.INICIO
+        self.t = 0
+        return self._idx(self.pos)
+
+    def _idx(self, pos):
+        return pos[0] * self.COLS + pos[1]
+
+    def step(self, a):
+        self.t += 1
+        r_idx, c_idx = self.pos
+        if a == 0:
+            r_idx = max(0, r_idx - 1)
+        elif a == 1:
+            c_idx = min(self.COLS - 1, c_idx + 1)
+        elif a == 2:
+            r_idx = min(self.FILAS - 1, r_idx + 1)
+        elif a == 3:
+            c_idx = max(0, c_idx - 1)
+
+        # Caída al precipicio DELETE FROM clientes sin WHERE
+        if r_idx == 3 and 1 <= c_idx <= 6:
+            self.pos = self.INICIO
+            done = self.t >= self.MAX_PASOS
+            return self._idx(self.pos), -10.0, done, False
+
+        self.pos = (r_idx, c_idx)
+        if self.pos == self.META:
+            return self._idx(self.pos), 1.0, True, True
+
+        if self.t >= self.MAX_PASOS:
+            return self._idx(self.pos), -1.0, True, False
+
+        return self._idx(self.pos), -0.05, False, False
+
+
 # --- Wrapper gymnasium (opcional) ------------------------------------------
 try:  # pragma: no cover - import opcional
     import gymnasium as _gym

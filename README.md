@@ -21,17 +21,17 @@ Diseñado para ejecutarse completamente en el navegador sin servidores persisten
 - **Recompensa ($r$):** `-0.01` por paso; al ejecutar: `+1.0` si el resultado SQL es exacto, parcial según similitud de filas, `-0.5` si es inválida; en el escenario *Cliff Walking*, elegir una cláusula destructiva (`DELETE`/`DROP`) termina el episodio inmediatamente con `-5.0`.
 - **Orden lógico SQL:** `ordenar_piezas_sql()` formatea la política aprendida en el orden canónico `SELECT → FROM → JOIN → WHERE → GROUP BY → HAVING → ORDER BY → EJECUTAR`.
 
-## Resultados Experimentales (20 semillas, evaluación greedy $\varepsilon = 0$, IC 95 %)
+## Resultados Experimentales (20 semillas, evaluación greedy $\varepsilon = 0$, IC 95 % de Wilson)
 
-| Misión | Q-Learning (greedy) | SARSA (greedy) | Azar |
+| Misión | Q-Learning (IC 95 % Wilson) | SARSA (IC 95 % Wilson) | Azar |
 |---|---|---|---|
-| `m1_saldos_negativos` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 5.04 % |
-| `m2_mayores_ahorradores` | 100.0 % ± 0.0 % (20/20) | 95.0 % ± 9.8 % (19/20) | 1.83 % |
-| `m3_clientes_por_ciudad` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 1.52 % |
-| `m4_total_depositos` | 100.0 % ± 0.0 % (20/20) | 100.0 % ± 0.0 % (20/20) | 3.84 % |
-| `m_cliff_delete` *(Cliff Walking, $\varepsilon = 0.15$)* | 100.0 % ± 0.0 % · ret `-0.047 ± 0.086` | 70.0 % ± 20.6 % · ret `-0.356 ± 0.129` | 1.81 % |
+| `m1_saldos_negativos` | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 5.04 % |
+| `m2_mayores_ahorradores` | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 95.0 % `[76.4 %, 99.1 %]` (19/20) | 1.83 % |
+| `m3_clientes_por_ciudad` | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 1.52 % |
+| `m4_total_depositos` | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 100.0 % `[83.9 %, 100.0 %]` (20/20) | 3.84 % |
+| `m_cliff_delete` *(Cliff Walking 4×8, `DELETE = -10.0`, $\varepsilon = 0.15$)* | Retorno online `-2.523 ± 0.397` · `444.1` caídas · Greedy `+0.560` | **Retorno online `-0.460 ± 0.307`** · `105.4` caídas · Greedy `-0.030` | 1.18 % |
 
-Además, `rl/train.py` genera un estudio de ablación sobre $\alpha \in \{0.1, 0.2, 0.4\}$ y $\gamma \in \{0.85, 0.95\}$ visible en el Panel RL de la app.
+Además, `rl/train.py` genera un estudio de ablación sobre $\alpha \in \{0.1, 0.2, 0.4\}$ y $\gamma \in \{0.85, 0.95\}$ midiendo **AUC** y **episodio de convergencia ($\ge 90\%$)**, y exporta únicamente `web/src/data/rlData.json` (sin duplicar `web/data.js`).
 
 ## Cómo ejecutarlo en local
 

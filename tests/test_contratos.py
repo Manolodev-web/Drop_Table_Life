@@ -229,8 +229,24 @@ def test_rl_data_json_bundle_contract():
         for algo in ("qlearning", "sarsa"):
             curvas = m["curvas"][algo]
             pol = m["politica"][algo]
-            assert "exito_greedy" in curvas and "exito_greedy_ic95" in curvas
+            assert "exito_greedy" in curvas and "exito_greedy_wilson_lo" in curvas and "exito_greedy_wilson_hi" in curvas
             assert "retorno" in curvas and "retorno_ic95" in curvas
-            assert len(curvas["exito_greedy"]) == len(curvas["exito_greedy_ic95"])
+            assert len(curvas["exito_greedy"]) == len(curvas["exito_greedy_wilson_lo"])
             assert "piezas_ordenadas" in pol and pol["piezas_ordenadas"][-1] == "EJECUTAR"
+
+    # Contraste clásico Cliff Walking: SARSA debe superar a Q-Learning en retorno ONLINE
+    cliff_q = data["cliff"]["curvas"]["qlearning"]
+    cliff_s = data["cliff"]["curvas"]["sarsa"]
+    assert cliff_s["retorno"][-1] > cliff_q["retorno"][-1], "En Cliff Walking, SARSA debe superar a Q-Learning en retorno online"
+    assert cliff_s["caidas_promedio_por_semilla"] < cliff_q["caidas_promedio_por_semilla"]
+    assert data["cliff"].get("episodio_fallo_real") is not None
+
+    # Wilson CI no debe ser degenerado en 20/20
+    lo, hi = rl_train.wilson_ic95(20, 20)
+    assert 0.80 <= lo <= 0.88 and hi == 1.0
+
+    # Ablación debe incluir AUC y episodio de convergencia
+    for r in data["ablacion"]:
+        assert "qlearning_auc" in r and "sarsa_auc" in r
+        assert "qlearning_ep_conv" in r and "sarsa_ep_conv" in r
 

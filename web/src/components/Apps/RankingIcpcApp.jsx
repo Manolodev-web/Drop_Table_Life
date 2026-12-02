@@ -40,7 +40,7 @@ export default function RankingIcpcApp({ scenario = 1 }) {
             🏆 Ranking ICPC en Vivo — Nivel 1
           </h2>
           <p class={`text-[11px] truncate ${textSecondary}`}>
-            Diego (Q-Learning) y Valeria (SARSA) resuelven en paralelo. Se pausan al ver explicaciones.
+            Carrera de ritmo en paralelo: tus 5 bloques SQL vs. Diego (Q-Learning) y Valeria (SARSA) en MDP de 256 estados.
           </p>
         </div>
         <div class="flex items-center gap-2 shrink-0">

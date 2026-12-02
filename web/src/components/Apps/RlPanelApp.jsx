@@ -12,7 +12,7 @@ const TAG_LABELS = {
   distinct: 'DISTINCT / Parcial',
 };
 
-function GraficaSvg({ qVals, qCi, sVals, sCi, baseline, yMin = 0, yMax = 1, esPorcentaje = true, isLight, maxEp = 4000 }) {
+function GraficaSvg({ qVals, qCi, qLo, qHi, sVals, sCi, sLo, sHi, baseline, yMin = 0, yMax = 1, esPorcentaje = true, isLight, maxEp = 4000 }) {
   const W = 520;
   const H = 165;
   const P = { l: 38, r: 12, t: 12, b: 22 };
@@ -27,8 +27,18 @@ function GraficaSvg({ qVals, qCi, sVals, sCi, baseline, yMin = 0, yMax = 1, esPo
   };
   const linePath = (arr) =>
     arr.length ? arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ') : '';
-  const bandPath = (vals, cis) => {
-    if (!cis?.length || !vals?.length) return '';
+  const bandPath = (vals, cis, loArr, hiArr) => {
+    if (!vals?.length) return '';
+    if (loArr?.length && hiArr?.length) {
+      const top = hiArr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+      const bot = loArr
+        .map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`)
+        .reverse()
+        .map((pt) => `L${pt}`)
+        .join(' ');
+      return `${top} ${bot} Z`;
+    }
+    if (!cis?.length) return '';
     const top = vals.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v + cis[i]).toFixed(1)}`).join(' ');
     const bot = vals
       .map((v, i) => `${xOf(i).toFixed(1)},${yOf(v - cis[i]).toFixed(1)}`)
@@ -68,8 +78,8 @@ function GraficaSvg({ qVals, qCi, sVals, sCi, baseline, yMin = 0, yMax = 1, esPo
         />
       )}
 
-      <path d={bandPath(qVals, qCi)} fill="rgba(37,99,235,0.16)" />
-      <path d={bandPath(sVals, sCi)} fill="rgba(16,185,129,0.16)" />
+      <path d={bandPath(qVals, qCi, qLo, qHi)} fill="rgba(37,99,235,0.16)" />
+      <path d={bandPath(sVals, sCi, sLo, sHi)} fill="rgba(16,185,129,0.16)" />
       {qVals.length > 0 && <path d={linePath(qVals)} fill="none" stroke="#2563eb" stroke-width="2.1" />}
       {sVals.length > 0 && <path d={linePath(sVals)} fill="none" stroke="#10b981" stroke-width="2.1" />}
 
@@ -506,10 +516,13 @@ export default function RlPanelApp({ scenario = 1 }) {
           </div>
 
           <div class={`p-3 rounded-xl space-y-2 ${card}`}>
-            <div class="flex items-center justify-between">
-              <h3 class={`font-semibold ${textPrimary}`}>Dominio por cláusula + Índice Bandit UCB1</h3>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <h3 class={`font-semibold ${textPrimary}`}>Dominio por cláusula + Heurística inspirada en UCB1</h3>
               <span class={`text-[10px] font-mono ${textSecondary}`}>score = (1 - dom) + c·√(ln N / n)</span>
             </div>
+            <p class={`text-[10px] ${textSecondary}`}>
+              Heurística de currículo adaptativo que prioriza cláusulas con menor dominio y menos intentos acumulados.
+            </p>
             {scores.map((item) => {
               const pct = Math.round(item.dominio * 100);
               return (
@@ -560,14 +573,18 @@ export default function RlPanelApp({ scenario = 1 }) {
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <select
               value={misionIdx}
-              onChange={(e) => setMisionIdx(Number(e.target.value))}
+              onChange={(e) => {
+                const idx = Number(e.target.value);
+                setMisionIdx(idx);
+                if (todasMisiones[idx]?.mision?.id === 'm_cliff_delete') setMetrica('retorno');
+              }}
               class={`px-2.5 py-1.5 rounded-lg border text-xs font-medium ${
                 isLight ? 'bg-white border-black/15 text-neutral-900' : 'bg-slate-900 border-white/15 text-white'
               }`}
             >
               {todasMisiones.map((m, i) => (
                 <option key={m.mision.id} value={i}>
-                  {m.mision.id === 'm_cliff_delete' ? '⚠️ Cliff Walking (DELETE -5.0)' : `${i + 1}. ${m.mision.titulo}`}
+                  {m.mision.id === 'm_cliff_delete' ? '⚠️ Cliff Walking (Ruta segura vs. DELETE -10.0)' : `${i + 1}. ${m.mision.titulo}`}
                 </option>
               ))}
             </select>
@@ -579,7 +596,7 @@ export default function RlPanelApp({ scenario = 1 }) {
                   metrica === 'greedy' ? 'bg-blue-600 text-white' : isLight ? 'bg-black/5 text-neutral-700' : 'bg-slate-800 text-slate-300'
                 }`}
               >
-                Éxito Greedy (ε=0)
+                Éxito Greedy (ε=0 · Wilson)
               </button>
               <button
                 onClick={() => setMetrica('retorno')}
@@ -587,7 +604,7 @@ export default function RlPanelApp({ scenario = 1 }) {
                   metrica === 'retorno' ? 'bg-blue-600 text-white' : isLight ? 'bg-black/5 text-neutral-700' : 'bg-slate-800 text-slate-300'
                 }`}
               >
-                Retorno Medio
+                Retorno Online (Entrenamiento)
               </button>
             </div>
           </div>
@@ -597,29 +614,47 @@ export default function RlPanelApp({ scenario = 1 }) {
               <div class="grid grid-cols-3 gap-2">
                 <div class={`p-2.5 rounded-xl ${card}`}>
                   <div class={`text-[10px] ${textSecondary}`}>Q-Learning (Off-policy)</div>
-                  <div class="text-base font-mono font-bold text-blue-600">
-                    {(qCurva.exito_greedy.slice(-1)[0] * 100).toFixed(1)}% ± {(qCurva.exito_greedy_ic95.slice(-1)[0] * 100).toFixed(1)}%
+                  <div class="text-sm font-mono font-bold text-blue-600">
+                    {esCliff
+                      ? `Ret. online: ${qCurva.retorno.slice(-1)[0].toFixed(2)}`
+                      : `${(qCurva.exito_greedy.slice(-1)[0] * 100).toFixed(0)}% [${(qCurva.exito_greedy_wilson_lo.slice(-1)[0] * 100).toFixed(0)}–${(qCurva.exito_greedy_wilson_hi.slice(-1)[0] * 100).toFixed(0)}%]`}
                   </div>
-                  <div class={`text-[10px] font-mono ${textSecondary}`}>Ret: {qCurva.retorno.slice(-1)[0].toFixed(3)}</div>
+                  <div class={`text-[10px] font-mono ${textSecondary}`}>
+                    {esCliff
+                      ? `Greedy: +${qCurva.retorno_greedy?.slice(-1)[0]?.toFixed(2)} · Caídas: ${qCurva.caidas_promedio_por_semilla}`
+                      : `Ret: ${qCurva.retorno.slice(-1)[0].toFixed(3)} · ${qCurva.semillas_ok}/${qCurva.semillas_total}`}
+                  </div>
                 </div>
                 <div class={`p-2.5 rounded-xl ${card}`}>
                   <div class={`text-[10px] ${textSecondary}`}>SARSA (On-policy)</div>
-                  <div class="text-base font-mono font-bold text-emerald-600">
-                    {(sCurva.exito_greedy.slice(-1)[0] * 100).toFixed(1)}% ± {(sCurva.exito_greedy_ic95.slice(-1)[0] * 100).toFixed(1)}%
+                  <div class="text-sm font-mono font-bold text-emerald-600">
+                    {esCliff
+                      ? `Ret. online: ${sCurva.retorno.slice(-1)[0].toFixed(2)}`
+                      : `${(sCurva.exito_greedy.slice(-1)[0] * 100).toFixed(0)}% [${(sCurva.exito_greedy_wilson_lo.slice(-1)[0] * 100).toFixed(0)}–${(sCurva.exito_greedy_wilson_hi.slice(-1)[0] * 100).toFixed(0)}%]`}
                   </div>
-                  <div class={`text-[10px] font-mono ${textSecondary}`}>Ret: {sCurva.retorno.slice(-1)[0].toFixed(3)}</div>
+                  <div class={`text-[10px] font-mono ${textSecondary}`}>
+                    {esCliff
+                      ? `Greedy: ${sCurva.retorno_greedy?.slice(-1)[0]?.toFixed(2)} · Caídas: ${sCurva.caidas_promedio_por_semilla}`
+                      : `Ret: ${sCurva.retorno.slice(-1)[0].toFixed(3)} · ${sCurva.semillas_ok}/${sCurva.semillas_total}`}
+                  </div>
                 </div>
                 <div class={`p-2.5 rounded-xl ${card}`}>
-                  <div class={`text-[10px] ${textSecondary}`}>Baseline Aleatorio</div>
-                  <div class="text-base font-mono font-bold text-amber-600">{(mActiva.baseline * 100).toFixed(2)}%</div>
-                  <div class={`text-[10px] ${textSecondary}`}>{esCliff ? 'Con DELETE (-5.0)' : '256 estados MDP'}</div>
+                  <div class={`text-[10px] ${textSecondary}`}>{esCliff ? 'Contraste Clásico' : 'Baseline Aleatorio'}</div>
+                  <div class="text-sm font-mono font-bold text-amber-600">
+                    {esCliff ? 'SARSA > Q (Online)' : `${(mActiva.baseline * 100).toFixed(2)}%`}
+                  </div>
+                  <div class={`text-[10px] ${textSecondary}`}>{esCliff ? '4× menos caídas DELETE' : 'IC 95 % Wilson (20 sem.)'}</div>
                 </div>
               </div>
 
               <div class={`p-3 rounded-xl ${card}`}>
                 <div class="flex items-center justify-between mb-1">
                   <span class={`font-semibold text-[11px] ${textPrimary}`}>
-                    {metrica === 'greedy' ? 'Curva de Éxito en Evaluación Greedy (IC 95%)' : 'Curva de Retorno Medio por Bloque (IC 95%)'}
+                    {metrica === 'greedy'
+                      ? 'Curva de Éxito en Evaluación Greedy (IC 95 % Wilson)'
+                      : esCliff
+                        ? 'Retorno Online en Cliff Walking (ε=0.15): SARSA evita DELETE'
+                        : 'Curva de Retorno Medio Online por Bloque (IC 95 %)'}
                   </span>
                   <div class="flex items-center gap-3 text-[10px] font-mono">
                     <span class="text-blue-600">━ Q-Learning</span>
@@ -629,21 +664,27 @@ export default function RlPanelApp({ scenario = 1 }) {
                 </div>
                 <GraficaSvg
                   qVals={metrica === 'greedy' ? qCurva.exito_greedy : qCurva.retorno}
-                  qCi={metrica === 'greedy' ? qCurva.exito_greedy_ic95 : qCurva.retorno_ic95}
+                  qCi={metrica === 'greedy' ? null : qCurva.retorno_ic95}
+                  qLo={metrica === 'greedy' ? qCurva.exito_greedy_wilson_lo : null}
+                  qHi={metrica === 'greedy' ? qCurva.exito_greedy_wilson_hi : null}
                   sVals={metrica === 'greedy' ? sCurva.exito_greedy : sCurva.retorno}
-                  sCi={metrica === 'greedy' ? sCurva.exito_greedy_ic95 : sCurva.retorno_ic95}
+                  sCi={metrica === 'greedy' ? null : sCurva.retorno_ic95}
+                  sLo={metrica === 'greedy' ? sCurva.exito_greedy_wilson_lo : null}
+                  sHi={metrica === 'greedy' ? sCurva.exito_greedy_wilson_hi : null}
                   baseline={mActiva.baseline}
-                  yMin={metrica === 'greedy' ? 0 : esCliff ? -2.0 : -0.8}
+                  yMin={metrica === 'greedy' ? 0 : esCliff ? -4.5 : -0.8}
                   yMax={1.0}
                   esPorcentaje={metrica === 'greedy'}
                   isLight={isLight}
-                  maxEp={qCurva.exito_greedy.length * 100}
+                  maxEp={qCurva.exito_greedy.length * (mActiva.params?.bloque || 100)}
                 />
               </div>
 
               <div class={`p-3 rounded-xl space-y-1.5 ${card}`}>
                 <p class={`font-semibold text-[11px] ${textPrimary}`}>
-                  Política greedy aprendida (Q-Learning · orden sintáctico SQL):
+                  {esCliff
+                    ? 'Rutas aprendidas: Q-Learning toma atajo directo vs. SARSA toma ruta segura (BEGIN TRANSACTION):'
+                    : 'Subconjunto de piezas aprendido por Q-Learning (proyectado en orden sintáctico SQL):'}
                 </p>
                 <div class="flex flex-wrap gap-1">
                   {(mActiva.politica?.qlearning?.piezas_ordenadas || []).map((pz, i) => (
@@ -662,15 +703,15 @@ export default function RlPanelApp({ scenario = 1 }) {
               {rlData.ablacion?.length > 0 && (
                 <div class={`p-3 rounded-xl ${card}`}>
                   <p class={`font-semibold text-[11px] mb-1.5 ${textPrimary}`}>
-                    Estudio de hiperparámetros (Misión 1 · 10 semillas · evaluación greedy)
+                    Estudio de ablación (Misión 1 · 10 semillas · Área Bajo la Curva y Ep. de Convergencia ≥90%)
                   </p>
                   <table class="w-full text-left font-mono text-[10px] border-collapse">
                     <thead>
                       <tr class={`border-b ${isLight ? 'border-black/10 text-neutral-500' : 'border-white/10 text-slate-400'}`}>
                         <th class="py-1">α</th>
                         <th class="py-1">γ</th>
-                        <th class="py-1">Q-Learning</th>
-                        <th class="py-1">SARSA</th>
+                        <th class="py-1">Q-Learning (AUC / Conv.)</th>
+                        <th class="py-1">SARSA (AUC / Conv.)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -678,8 +719,8 @@ export default function RlPanelApp({ scenario = 1 }) {
                         <tr key={i} class={`border-b ${isLight ? 'border-black/5' : 'border-white/5'}`}>
                           <td class="py-1">{r.alpha}</td>
                           <td class="py-1">{r.gamma}</td>
-                          <td class="py-1 text-blue-600">{(r.qlearning_greedy * 100).toFixed(0)}% (R:{r.qlearning_retorno})</td>
-                          <td class="py-1 text-emerald-600">{(r.sarsa_greedy * 100).toFixed(0)}% (R:{r.sarsa_retorno})</td>
+                          <td class="py-1 text-blue-600">AUC {r.qlearning_auc?.toFixed(3)} · ep.{r.qlearning_ep_conv || '—'}</td>
+                          <td class="py-1 text-emerald-600">AUC {r.sarsa_auc?.toFixed(3)} · ep.{r.sarsa_ep_conv || '—'}</td>
                         </tr>
                       ))}
                     </tbody>
